@@ -1,10 +1,10 @@
 # @capsule-sdk/cli
 
-Use the CLI to inspect provider capabilities and exercise provider integrations from a terminal or an agent that consumes JSON.
+Run a command in a local Docker container, read its output and exit code, or exercise a provider API with a local emulator.
 
 ## Install after the first npm release
 
-With Node.js 22+, run `npm install -D @capsule-sdk/cli`, then [run an emulator](#run-an-emulator).
+With Node.js 22+, run `npm install -D @capsule-sdk/cli`, then [run your first command](#run-your-first-command).
 
 ## Try the CLI before publication
 
@@ -26,6 +26,18 @@ npm init -y
 npm install "$archives/"*.tgz
 ```
 
+## Run your first command
+
+With Docker running, prepare the image once and execute a job from your app directory:
+
+```sh
+docker info --format '{{.ServerVersion}}'
+docker image inspect debian:bookworm-slim >/dev/null 2>&1 || docker pull debian:bookworm-slim
+./node_modules/.bin/capsule run --image debian:bookworm-slim -- echo hello
+```
+
+Expect `hello` on stdout and exit code 0. The CLI writes a run summary to stderr and Docker removes the job container when the command finishes. For machine-readable output, add `--json` immediately after `run`.
+
 ## Run an emulator
 
 Run E2B with the installed CLI.
@@ -35,4 +47,4 @@ Run E2B with the installed CLI.
 ./node_modules/.bin/capsule emulate run --provider e2b --mode provider-http --json
 ```
 
-The report includes `sandbox.create` and `sandbox.destroy`, their HTTP requests, and the resulting receipts. The E2B SDK talks to a loopback server with synthetic credentials. The server models the sandbox lifecycle in memory. To execute a command inside a real container, follow the [Docker SDK quickstart](https://github.com/EfeDurmaz16/capsule/blob/main/packages/core/README.md).
+The report includes `sandbox.create` and `sandbox.destroy`, their HTTP requests, and the resulting receipts. The E2B SDK talks to a loopback server with synthetic credentials. The server models the sandbox lifecycle in memory. To run a sandbox programmatically, follow the [Docker SDK quickstart](https://github.com/EfeDurmaz16/capsule/blob/main/packages/core/README.md).
