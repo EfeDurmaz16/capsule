@@ -13,18 +13,22 @@ node --test *.test.mjs
 
 ## Run one deployment
 
-Choose **either** `cloud-run.json` or `ecs.json` in the first line. Run this block in one shell. Use a fresh state directory for each independent deployment and keep the emulator running across command retries.
+Choose `cloud-run.json` or `ecs.json` in both terminals. In the first terminal, start the emulator and wait for it to print its listening address:
+
+```sh
+node emulate.mjs cloud-run.json 8080
+```
+
+In a second terminal in the same example directory, use a fresh state file for this deployment. Keep that path for retries:
 
 ```sh
 config=cloud-run.json
 state=$(mktemp -d)/deploy.sqlite
-node emulate.mjs "$config" 8080 &
-emulator=$!
-# Once the emulator prints its address, run the same command twice.
 node deploy.mjs "$config" "$state" http://127.0.0.1:8080
 node deploy.mjs "$config" "$state" http://127.0.0.1:8080
-kill "$emulator"
 ```
+
+Stop the emulator with Ctrl+C when finished.
 
 Both commands print the same JSON with `serviceId`, `revision` and `status: "ready"`. The ECS config names a pre-registered task definition and container, which the emulator seeds from configuration. The binding checks the task definition's image because ECS deploys a task definition revision. Cloud Run accepts an image directly.
 
