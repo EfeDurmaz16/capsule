@@ -82,6 +82,9 @@ export interface CloudRunCondition {
 
 export interface CloudRunService {
   name: string;
+  uid?: string;
+  etag?: string;
+  labels?: Record<string, string>;
   uri?: string;
   reconciling?: boolean;
   terminalCondition?: CloudRunCondition;
@@ -257,8 +260,9 @@ export class CloudRunClient {
     return await this.request<CloudRunListRevisionsResponse>({ path: `/${serviceName}/revisions` });
   }
 
-  async deleteService(name: string): Promise<CloudRunOperation> {
-    return await this.request<CloudRunOperation>({ method: "DELETE", path: `/${name}` });
+  /** Pass the etag from getService to reject deletion after the service has changed. */
+  async deleteService(name: string, options: { etag?: string } = {}): Promise<CloudRunOperation> {
+    return await this.request<CloudRunOperation>({ method: "DELETE", path: `/${name}`, query: { etag: options.etag } });
   }
 
   /**

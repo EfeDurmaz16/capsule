@@ -30,6 +30,25 @@ afterEach(() => {
 });
 
 describe("cloud-run HTTP handling (GAP-09)", () => {
+  it("sends the observed etag as the delete precondition when provided", async () => {
+    const calls: URL[] = [];
+    const client = new CloudRunClient({
+      projectId: "p",
+      location: "l",
+      accessToken: "fixture",
+      fetch: async (url, init) => {
+        expect(init?.method).toBe("DELETE");
+        calls.push(new URL(String(url)));
+        return Response.json({ done: true });
+      }
+    });
+    const name = client.resource("services", "preview");
+    await client.deleteService(name, { etag: '"opaque+/="' });
+    await client.deleteService(name);
+    expect(calls[0]?.searchParams.get("etag")).toBe('"opaque+/="');
+    expect(calls[1]?.search).toBe("");
+  });
+
   it("classifies a gateway HTML 503 by status instead of failing on JSON.parse", async () => {
     const client = new CloudRunClient({
       projectId: "p",
