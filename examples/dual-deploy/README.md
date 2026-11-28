@@ -2,14 +2,31 @@
 
 Select Cloud Run or ECS with a config file. Both configs specify the same immutable API image. The same application entry point and retry command work for both targets. The two in-memory emulators implement only the provider HTTP operations used here. They report simulated readiness; they do not pull or run the image.
 
-From the repository root, with Node 22.23+ and pnpm 10.32.1:
+## Try it from a blank npm project
+
+Before the first npm release, build and pack the SDK from this checkout. Use Node.js 22.23+ and pnpm 10.32.1. From the Capsule repository root:
 
 ```sh
+example="$PWD/examples/dual-deploy"
+archives=$(mktemp -d)
 pnpm install --frozen-lockfile
 pnpm --filter '@capsule-sdk/cloud-run...' --filter '@capsule-sdk/ecs...' build
-cd examples/dual-deploy
-node --test *.test.mjs
+pnpm --filter @capsule-sdk/core --filter @capsule-sdk/cloud-run --filter @capsule-sdk/ecs pack --pack-destination "$archives"
 ```
+
+Install the tarballs in a fresh project. Copy the local emulator fixtures, app entry point, configs and tests from the example:
+
+```sh
+app=$(mktemp -d)
+cd "$app"
+npm init -y
+npm install "$archives"/capsule-sdk-core-*.tgz "$archives"/capsule-sdk-cloud-run-*.tgz "$archives"/capsule-sdk-ecs-*.tgz
+cp "$example"/*.mjs "$example"/cloud-run.json "$example"/ecs.json .
+node --test *.test.mjs
+pwd
+```
+
+The tests exercise the installed SDK packages. Use the printed app directory in both terminals below. Once the SDK release containing this feature is on npm, the equivalent install command is `npm install @capsule-sdk/core @capsule-sdk/cloud-run @capsule-sdk/ecs`.
 
 ## Run one deployment
 
