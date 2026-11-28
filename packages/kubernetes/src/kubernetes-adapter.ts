@@ -404,6 +404,9 @@ function servicePorts(spec: DeployServiceSpec): Array<ServicePortSpec & { name: 
 function serviceBody(name: string, namespace: string, spec: DeployServiceSpec) {
   const matchLabels = operationLabels(name, spec, "service.deploy");
   const ports = servicePorts(spec);
+  if (ports.some((port) => port.public === true) && ports.some((port) => port.public !== true)) {
+    throw new AdapterExecutionError("Kubernetes service.deploy requires all ports to have the same visibility.");
+  }
   return {
     apiVersion: "v1",
     kind: "Service",
