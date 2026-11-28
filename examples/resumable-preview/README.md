@@ -2,6 +2,8 @@
 
 Create a writable Neon branch and a private Cloud Run service that queries it. Keep the same configuration and state file across invocations. Apply prints the service URL only after an authenticated request has reached the expected revision and queried the expected branch.
 
+[Deploy the same API with Terraform](terraform/README.md) when you want Terraform to manage the Neon branch, its endpoint and the Cloud Run service. The module supplies a Secret Manager reference and verifies the serving revision with the same SQL probe.
+
 ## See the infrastructure plan locally
 
 From the repository root with Node 24+, run the checked-in [sample configuration](config.example.json) with placeholder project IDs. This command reads only local state and requires no credentials or provider setup.
@@ -14,7 +16,10 @@ node "$preview/run.mjs" plan "$preview/config.example.json" "$(mktemp -d)/previe
 With fresh state, the JSON output includes these operations:
 
 ```json
-[{"resource":"neon","action":"create"},{"resource":"service","action":"create"}]
+[
+  { "resource": "neon", "action": "create" },
+  { "resource": "service", "action": "create" }
+]
 ```
 
 ## Prepare

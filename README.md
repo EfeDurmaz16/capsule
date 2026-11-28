@@ -55,6 +55,8 @@ Use a provider SDK directly when you build for one provider and need its full na
 
 ## Infrastructure as code example
 
+[Use Terraform to deploy the preview](examples/resumable-preview/terraform/README.md) with existing Neon and Google providers. A credential-free acceptance test exercises the image-only update plan.
+
 [Plan a Neon branch and a Cloud Run API](examples/resumable-preview/README.md) from the [sample configuration](examples/resumable-preview/config.example.json). Try `plan` locally without credentials. With your test projects configured, `apply` provisions the preview and verifies that the serving revision queries its assigned branch. Repeating `apply` with the same state recovers a branch created before an interruption. `destroy` removes the owned resources.
 
 ## How Capsule Works

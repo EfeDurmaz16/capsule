@@ -1,5 +1,7 @@
 # Preview Environments
 
+For Terraform-managed previews, see the [Neon and Cloud Run root module](../examples/resumable-preview/terraform/README.md).
+
 For a runnable Neon branch and private Cloud Run service with durable resume and ownership checks, see the [two-provider preview experiment](../examples/resumable-preview/README.md).
 
 A preview environment is a composition primitive.
