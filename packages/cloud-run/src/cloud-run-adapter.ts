@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { createHash, randomBytes } from "node:crypto";
 import {
   AdapterExecutionError,
@@ -48,7 +49,7 @@ export interface CloudRunAdapterOptions extends CloudRunClientOptions {
 
 const provider = "cloud-run";
 const adapter = "cloud-run";
-const adapterVersion = "0.1.1";
+const adapterVersion = manifest.version;
 const providerApiVersion = "run.googleapis.com/v2";
 const loggingApiVersion = "logging.googleapis.com/v2";
 const recoveryOwnerLabel = "capsule-owner";

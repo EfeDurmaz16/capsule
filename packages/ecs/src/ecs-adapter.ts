@@ -13,7 +13,8 @@ import {
   type TaskDefinition,
   type Service,
   type ServiceDeployment as EcsServiceDeployment,
-  type Task
+  type Task,
+  type ECSClientConfig
 } from "@aws-sdk/client-ecs";
 import {
   asProviderError,

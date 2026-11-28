@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { isIP } from "node:net";
 import { posix } from "node:path";
 import { Daytona } from "@daytona/sdk";
@@ -82,7 +83,7 @@ type CleanupAwareError = Error & { cleanup?: DaytonaSandboxCleanupMetadata };
 
 const provider = "daytona";
 const adapter = "daytona";
-const adapterVersion = "0.1.1";
+const adapterVersion = manifest.version;
 
 export const daytonaCapabilities: CapabilityMap = {
   sandbox: {
