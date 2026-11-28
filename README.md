@@ -53,6 +53,10 @@ Capsule does not pretend these providers are the same. Adapters declare a suppor
 
 Use a provider SDK directly when you build for one provider and need its full native API. Use Capsule when an agent platform, CI system, preview controller, or internal tool has to operate across providers and prove what happened. The longer argument lives in the [manifesto](docs/manifesto.md) and the [comparison](docs/comparison.md) (including how Capsule differs from ComputeSDK, Terraform/Pulumi, Nitric/Encore, and plain provider SDKs).
 
+## Infrastructure as code example
+
+[Plan a Neon branch and a Cloud Run API](examples/resumable-preview/README.md) from the [sample configuration](examples/resumable-preview/config.example.json). Try `plan` locally without credentials. With your test projects configured, `apply` provisions the preview and verifies that the serving revision queries its assigned branch. Repeating `apply` with the same state recovers a branch created before an interruption. `destroy` removes the owned resources.
+
 ## How Capsule Works
 
 Every operation through Capsule follows a governed path:

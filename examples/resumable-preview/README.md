@@ -2,6 +2,21 @@
 
 Create a writable Neon branch and a private Cloud Run service that queries it. Keep the same configuration and state file across invocations. Apply prints the service URL only after an authenticated request has reached the expected revision and queried the expected branch.
 
+## See the infrastructure plan locally
+
+From the repository root with Node 24+, run the checked-in [sample configuration](config.example.json) with placeholder project IDs. This command reads only local state and requires no credentials or provider setup.
+
+```sh
+preview=examples/resumable-preview
+node "$preview/run.mjs" plan "$preview/config.example.json" "$(mktemp -d)/preview.sqlite"
+```
+
+With fresh state, the JSON output includes these operations:
+
+```json
+[{"resource":"neon","action":"create"},{"resource":"service","action":"create"}]
+```
+
 ## Prepare
 
 Use Node 24+, pnpm 10.32.1, a disposable Neon parent with an existing database and least-privilege login, and a test Google Cloud project. Branching copies the parent's data and roles. The service revision contains the branch connection URI in its environment, visible to principals who can read the service configuration. Keep production credentials and data out of this experiment.
@@ -28,19 +43,7 @@ For local use, `gcloud auth application-default login --impersonate-service-acco
 
 Create `config.json` outside version control, substituting the pushed digest, runtime identity, Neon IDs and existing database/role. Include the numeric Google project number when Cloud Run returns canonical names containing that number.
 
-```json
-{
-  "neonProject": "your-neon-project",
-  "neonParent": "br-your-disposable-parent",
-  "neonDatabase": "preview",
-  "neonRole": "preview_login",
-  "gcpProject": "your-google-project",
-  "gcpProjectNumber": "123456789012",
-  "location": "us-central1",
-  "image": "us-central1-docker.pkg.dev/your-google-project/previews/api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-  "serviceAccount": "preview@your-google-project.iam.gserviceaccount.com"
-}
-```
+Start from [config.example.json](config.example.json).
 
 ## Run
 

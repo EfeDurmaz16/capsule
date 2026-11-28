@@ -1,0 +1,11 @@
+{
+  "neonProject": "your-neon-project",
+  "neonParent": "br-your-disposable-parent",
+  "neonDatabase": "preview",
+  "neonRole": "preview_login",
+  "gcpProject": "your-google-project",
+  "gcpProjectNumber": "123456789012",
+  "location": "us-central1",
+  "image": "us-central1-docker.pkg.dev/your-google-project/previews/api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "serviceAccount": "preview@your-google-project.iam.gserviceaccount.com"
+}
