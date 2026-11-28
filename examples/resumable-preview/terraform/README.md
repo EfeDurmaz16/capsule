@@ -4,7 +4,7 @@ This root module creates three resources: a Neon branch from an existing parent,
 
 ## Inspect the module locally
 
-From the repository root, initialize the locked providers and validate the configuration. Initialization downloads provider plugins. Validation needs no cloud identity. The acceptance harness runs Terraform test with mock providers and inspects its plan output for an image-only update. Use Terraform 1.17.2 and Node.js 24 to reproduce CI.
+From the repository root, initialize the locked providers and validate the configuration. Initialization downloads provider plugins. Validation needs no cloud identity. The acceptance harness runs the locked provider binaries in a temporary directory with synthetic state, dummy credentials and refresh disabled. It inspects saved plans with `terraform show -json`. The baseline has no changes. Changing only the image digest must produce one in-place Cloud Run update and leave the Neon branch and endpoint unchanged. The test never applies a plan. Use Terraform 1.17.2 and Node.js 24 to reproduce CI.
 
 ```sh
 preview=examples/resumable-preview
