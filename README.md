@@ -12,33 +12,9 @@
 
 One TypeScript layer for running code across cloud runtimes: sandboxes, jobs, services, edge deploys, database branches, preview environments, and machines.
 
-A `Capsule` is a small facade you construct around one provider adapter. Every governed call through it is capability-checked and policy-checked, and with `receipts: true` each governed action that returns a result records a receipt:
+**[Run your first Docker sandbox](packages/core/README.md)** in a blank project using local npm tarballs. The example starts a container, runs `echo`, prints its output, and removes the container in a `finally` block.
 
-```ts
-import { Capsule } from "@capsule-sdk/core";
-import { docker } from "@capsule-sdk/docker";
-
-const capsule = new Capsule({
-  adapter: docker(),
-  policy: {
-    network: { mode: "none" },
-    limits: { timeoutMs: 60_000 }
-  },
-  receipts: true
-});
-
-const box = await capsule.sandbox.create({ image: "node:22" });
-
-await box.writeFile("/workspace/index.js", "console.log('hello from capsule')");
-const result = await box.exec({ command: ["node", "/workspace/index.js"] });
-
-console.log(result.stdout);
-console.log(result.receipt);
-
-await box.destroy();
-```
-
-Swap `docker()` for `e2b()`, `daytona()`, `modal()`, or any other adapter and the sandbox code above stays the same. Adapters exist for Docker, E2B, Daytona, Modal, Cloud Run, Cloudflare Workers, Vercel, Kubernetes, AWS Lambda, ECS/Fargate, EC2, Fly Machines, Azure Container Apps, and Neon.
+**[Try the CLI from a blank project](packages/cli/README.md)** to exercise the E2B SDK against a local provider API emulator and inspect its JSON output. No cloud account is required.
 
 Capsule does not pretend these providers are the same. Adapters declare a support level for every operation (`native`, `emulated`, `experimental`, `unsupported`), and anything a provider cannot do fails loudly with a typed error instead of being faked.
 

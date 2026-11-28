@@ -1,0 +1,51 @@
+# @capsule-sdk/core
+
+Run a command in a local Docker sandbox, read its output, and clean up the container from JavaScript. The same sandbox methods work with other adapters that declare those capabilities.
+
+## Try it from a blank project
+
+Use Node.js 22+, pnpm 10.32.1, and a running Docker Engine. From the Capsule checkout, build the core and Docker packages and install their local tarballs in a new directory.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter '@capsule-sdk/docker...' build
+archives=$(mktemp -d)
+pnpm --filter @capsule-sdk/core --filter @capsule-sdk/docker pack --pack-destination "$archives"
+```
+
+If you already have the tarballs, set `archives` to their absolute directory path and start here.
+
+```sh
+demo=$(mktemp -d)
+cd "$demo"
+npm init -y
+npm install "$archives"/capsule-sdk-core-*.tgz "$archives"/capsule-sdk-docker-*.tgz
+docker image inspect debian:bookworm-slim >/dev/null 2>&1 || docker pull debian:bookworm-slim
+```
+
+Save this as `run.mjs` in the new app directory.
+
+```js
+import { Capsule } from "@capsule-sdk/core";
+import { docker } from "@capsule-sdk/docker";
+
+const capsule = new Capsule({
+  adapter: docker({ pull: "never" }),
+  policy: { network: { mode: "none" } }
+});
+const sandbox = await capsule.sandbox.create({ image: "debian:bookworm-slim" });
+try {
+  console.error("Container ID:", sandbox.handle.id);
+  const result = await sandbox.exec({ command: ["echo", "hello from Capsule"] });
+  if (result.exitCode !== 0) throw new Error(result.stderr);
+  console.log(result.stdout.trim());
+} finally {
+  await sandbox.destroy();
+}
+```
+
+Run `node run.mjs`. The process prints `hello from Capsule` after Docker executes the command in the container. The `finally` block removes the container on success or error. Copy the printed ID into `docker container inspect <id>` afterward. Docker should report `No such container` or `No such object`.
+
+To check the operation receipt too, add `receipts: true` to the Capsule options, import `verifyReceipt` from `@capsule-sdk/core`, and run `console.log(verifyReceipt(result.receipt).valid)` after `exec`. Expect `true`.
+
+[CLI quickstart and local provider emulation](https://github.com/EfeDurmaz16/capsule/blob/main/packages/cli/README.md)
