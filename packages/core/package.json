@@ -14,6 +14,9 @@
     "build": "tsup src/index.ts --format esm && tsc -p tsconfig.json --emitDeclarationOnly",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
+  "tsup": {
+    "removeNodeProtocol": false
+  },
   "devDependencies": {
     "tsup": "^8.5.0",
     "typescript": "^5.9.3"
