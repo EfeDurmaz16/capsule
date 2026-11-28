@@ -110,7 +110,11 @@ for (const provider of ["cloud-run", "ecs"]) {
     const f = await fixture(t, provider, true);
     await interruptAfterCreate(f);
     const keys = [...f.services.keys()];
+    const original = f.services.get(keys[0]);
+    const serviceId = provider === "ecs" ? original.serviceArn : original.name;
+    const revision = provider === "ecs" ? original.taskDefinition : original.latestReadyRevision;
     const recovered = await ready(f.run);
+    assert.deepEqual(recovered, { serviceId, revision, status: "ready" });
     assert.deepEqual(await ready(f.run), recovered);
     assert.deepEqual([...f.services.keys()], keys);
     assert.equal(f.creates(), 1);
