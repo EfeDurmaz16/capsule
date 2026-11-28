@@ -165,6 +165,21 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
+  examples/resumable-preview:
+    dependencies:
+      '@capsule-sdk/cloud-run':
+        specifier: workspace:*
+        version: link:../../packages/cloud-run
+      '@capsule-sdk/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@capsule-sdk/neon':
+        specifier: workspace:*
+        version: link:../../packages/neon
+      google-auth-library:
+        specifier: ^10.6.2
+        version: 10.6.2
+
   examples/sandbox-docker:
     dependencies:
       '@capsule-sdk/core':

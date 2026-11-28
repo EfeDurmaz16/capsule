@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { runPreview } from "./state.mjs";
+
+const config = {
+  neonProject: "demo",
+  neonParent: "br-parent",
+  neonDatabase: "app",
+  neonRole: "app",
+  gcpProject: "project",
+  location: "us-central1",
+  image: "us-docker.pkg.dev/project/repo/image@sha256:" + "a".repeat(64),
+  serviceAccount: "runtime@project.iam.gserviceaccount.com"
+};
+
+async function fixture(t) {
+  const dir = await mkdtemp(join(tmpdir(), "capsule-state-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const calls = [];
+  function resource(kind) {
+    let remote = null;
+    return {
+      async find() {
+        return remote;
+      },
+      async create(name, owner) {
+        assert.equal(name, "capsule-" + owner);
+        calls.push(kind + ".create");
+        remote = { owned: true, id: kind + "-id" };
+        return remote;
+      },
+      async remove(name, id) {
+        assert.equal(id, kind + "-id");
+        calls.push(kind + ".remove");
+        remote = null;
+      },
+      async check(name, id, owner, branch) {
+        assert.equal(branch, "neon-id");
+        return { url: "https://preview.run.app", branchId: branch, revision: "rev" };
+      },
+      async connectionUri() {
+        return "postgresql://example.invalid";
+      }
+    };
+  }
+  const providers = { neon: resource("neon"), service: resource("service") };
+  return { dir, calls, providers, run: (action, plan = config) => runPreview(action, plan, join(dir, "state.db"), providers) };
+}
+
+test("plan is offline, apply converges and destroy is repeatable", async (t) => {
+  const { dir, calls, run } = await fixture(t);
+  assert.equal((await run("plan")).status, "planned");
+  assert.deepEqual(await readdir(dir), []);
+  const applied = await run("apply");
+  assert.equal(applied.status, "applied");
+  assert.deepEqual(applied.health, { url: "https://preview.run.app", branchId: "neon-id", revision: "rev" });
+  assert.equal((await run("apply")).status, "unchanged");
+  await assert.rejects(run("destroy", { ...config, neonProject: "other" }), /Config differs/);
+  assert.equal((await run("destroy")).status, "destroyed");
+  assert.equal((await run("destroy")).owner, applied.owner);
+  assert.deepEqual(calls, ["neon.create", "service.create", "service.remove", "neon.remove"]);
+});
+
+test("unresolved creates retain durable intent and cannot be replayed or declared destroyed", async (t) => {
+  const { run, providers, calls } = await fixture(t);
+  providers.neon.create = async () => {
+    calls.push("ambiguous");
+    throw new Error("response lost");
+  };
+  await assert.rejects(run("apply"), /response lost/);
+  assert.equal((await run("plan")).resources.neon.phase, "creating");
+  await assert.rejects(run("apply"), /not visible/);
+  await assert.rejects(run("destroy"), /unresolved create/);
+  assert.deepEqual(calls, ["ambiguous"]);
+});
+
+test("a fresh name collision and a replacement resource cannot be adopted or destroyed", async (t) => {
+  const { run, providers, calls } = await fixture(t);
+  const find = providers.neon.find;
+  providers.neon.find = async () => ({ id: "stranger", owned: false });
+  await assert.rejects(run("apply"), /occupied/);
+  providers.neon.find = find;
+  await run("apply");
+  providers.service.find = async () => ({ id: "replacement", owned: true });
+  await assert.rejects(run("destroy"), /immutable ID/);
+  assert.deepEqual(calls, ["neon.create", "service.create"]);
+});
+
+test("a second process lock prevents another apply during provider awaits", async (t) => {
+  const { run, providers, calls } = await fixture(t);
+  const create = providers.neon.create;
+  providers.neon.create = async (...args) => {
+    await assert.rejects(run("apply"), /locked/);
+    return create(...args);
+  };
+  await run("apply");
+  assert.deepEqual(calls, ["neon.create", "service.create"]);
+});
+
+test("a renamed branch keeps its delete intent until the immutable ID is confirmed absent", async (t) => {
+  const { run, providers } = await fixture(t);
+  await run("apply");
+  providers.neon.find = async () => null;
+  providers.neon.remove = async (_name, id) => {
+    assert.equal(id, "neon-id");
+    throw new Error("ownership changed");
+  };
+  await assert.rejects(run("destroy"), /ownership changed/);
+  assert.equal((await run("plan")).resources.neon.phase, "deleting");
+});
