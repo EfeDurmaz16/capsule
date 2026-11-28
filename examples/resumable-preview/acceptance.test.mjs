@@ -29,19 +29,20 @@ const invoke = `
   import { CloudRunClient } from "@capsule-sdk/cloud-run";
   import { createNeonResource } from "./neon.mjs";
   import { createServiceResource } from "./service.mjs";
-  import { runPreview } from "./state.mjs";
-  const [action, configText, state, origin, appOrigin] = process.argv.slice(1);
-  const config = JSON.parse(configText);
-  const neon = createNeonResource(config, { apiKey: "fixture", baseUrl: origin + "/neon" });
-  const client = new CloudRunClient({ projectId: config.gcpProject, location: config.location, accessToken: "fixture", baseUrl: origin + "/gcp" });
-  const service = createServiceResource(config, {
-    client, getIdToken: async () => "fixture-invoker",
-    fetch: (url, options) => {
-      if (new URL(url).origin !== "https://preview-123.run.app") throw new Error("Unexpected service origin");
-      return fetch(new URL(new URL(url).pathname, appOrigin), options);
-    }
+  import { main } from "./run.mjs";
+  await main(process.argv.slice(1), config => {
+    const origin = process.env.FIXTURE_CONTROL;
+    const neon = createNeonResource(config, { apiKey: "fixture", baseUrl: origin + "/neon" });
+    const client = new CloudRunClient({ projectId: config.gcpProject, location: config.location, accessToken: "fixture", baseUrl: origin + "/gcp" });
+    const service = createServiceResource(config, {
+      client, getIdToken: async () => "fixture-invoker",
+      fetch: (url, options) => {
+        if (new URL(url).origin !== "https://preview-123.run.app") throw new Error("Unexpected service origin");
+        return fetch(new URL(new URL(url).pathname, process.env.FIXTURE_APP), options);
+      }
+    });
+    return { neon, service };
   });
-  console.log(JSON.stringify(await runPreview(action, config, state, {neon, service})));
 `;
 
 test("a process killed after Neon commits resumes, queries the owned branch and destroys only its resources", { skip, timeout: 90_000 }, async (t) => {
@@ -88,6 +89,8 @@ test("a process killed after Neon commits resumes, queries the owned branch and 
     image: "us-central1-docker.pkg.dev/test-project/demo/api@sha256:" + "a".repeat(64),
     serviceAccount: "preview@test-project.iam.gserviceaccount.com"
   };
+  const configPath = join(dir, "config.json");
+  await writeFile(configPath, JSON.stringify(config));
   const mutations = [];
   let branch, service, child, fixtureError;
   let crash = true;
@@ -182,9 +185,9 @@ test("a process killed after Neon commits resumes, queries the owned branch and 
   await once(control, "listening");
   const origin = `http://${host}:${control.address().port}`;
   async function run(action, expectFailure = false) {
-    child = spawn(process.execPath, ["--input-type=module", "-e", invoke, action, JSON.stringify(config), join(dir, "state.sqlite"), origin, appOrigin], {
+    child = spawn(process.execPath, ["--input-type=module", "-e", invoke, action, configPath, join(dir, "state.sqlite")], {
       cwd: example,
-      env,
+      env: { ...env, FIXTURE_CONTROL: origin, FIXTURE_APP: appOrigin },
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 15_000
     });
