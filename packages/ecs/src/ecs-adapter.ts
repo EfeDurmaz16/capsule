@@ -4,10 +4,13 @@ import {
   DescribeServiceDeploymentsCommand,
   DescribeServicesCommand,
   DescribeTasksCommand,
+  DescribeTaskDefinitionCommand,
   ECSClient,
   RunTaskCommand,
   StopTaskCommand,
   UpdateServiceCommand,
+  type ECSClientConfig,
+  type TaskDefinition,
   type Service,
   type ServiceDeployment as EcsServiceDeployment,
   type Task
@@ -19,6 +22,7 @@ import {
   logsFromOutput,
   observeUntilTerminal,
   resourceLocator,
+  sha256,
   type AdapterContext,
   AdapterExecutionError,
   CleanupFailureError,
@@ -47,6 +51,7 @@ interface ECSClientLike {
     command:
       | RunTaskCommand
       | CreateServiceCommand
+      | DescribeTaskDefinitionCommand
       | DescribeTasksCommand
       | StopTaskCommand
       | DescribeServicesCommand
@@ -80,6 +85,7 @@ export interface ECSAdapterOptions {
   launchType?: "FARGATE" | "EC2" | "EXTERNAL";
   /** Bounds for observing service.delete until ECS reports the service INACTIVE. */
   deleteObservation?: ECSDeleteObservationOptions;
+  clientOptions?: Pick<ECSClientConfig, "endpoint" | "credentials" | "maxAttempts">;
   client?: ECSClientLike;
 }
 
@@ -374,8 +380,81 @@ function serviceMetadata(service: Service | undefined, extra: Record<string, unk
   };
 }
 
+const deploymentOwnerTag = "capsule_deploy_owner";
+
+function serviceRecovery(options: ECSAdapterOptions, getClient: () => ECSClientLike) {
+  const { region, cluster, taskDefinition, containerName } = options;
+  const endpoint = options.clientOptions?.endpoint;
+  return {
+    // The pinned ARN binds account, partition and region even with an injected client.
+    scope: JSON.stringify([
+      region,
+      cluster,
+      taskDefinition,
+      containerName,
+      options.launchType ?? "FARGATE",
+      networkConfiguration(options),
+      typeof endpoint === "string" ? sha256(endpoint) : null
+    ]),
+    ownerLabel: deploymentOwnerTag,
+    async validate(spec: DeployServiceSpec) {
+      if (endpoint !== undefined && typeof endpoint !== "string") {
+        throw new AdapterExecutionError("Resumable ECS deployment requires a stable string endpoint when overriding the SDK endpoint.");
+      }
+      if (!/^arn:[^:]+:ecs:[^:]+:\d{12}:task-definition\/[\w-]+:[1-9]\d*$/.test(taskDefinition)) {
+        throw new AdapterExecutionError("Resumable ECS deployment requires a task definition ARN pinned to a numeric revision.");
+      }
+      if (!spec.image || !/@sha256:[0-9a-f]{64}$/.test(spec.image)) {
+        throw new AdapterExecutionError("Resumable ECS deployment requires an image pinned by digest.");
+      }
+      const result = await getClient().send(new DescribeTaskDefinitionCommand({ taskDefinition }));
+      const definition: TaskDefinition | undefined = result.taskDefinition;
+      const container = definition?.containerDefinitions?.find((entry) => entry.name === containerName);
+      if (definition?.taskDefinitionArn !== taskDefinition || container?.image !== spec.image) {
+        throw new AdapterExecutionError("ECS task definition or container image differs from the pinned configuration.");
+      }
+    },
+    async observe(spec: DeployServiceSpec, owner: string): Promise<ServiceDeployment | null> {
+      const client = getClient();
+      const result = await client.send(new DescribeServicesCommand({ cluster, services: [spec.name], include: ["TAGS"] }));
+      if (!result.services?.length && result.failures?.length === 1 && result.failures[0].reason === "MISSING") return null;
+      const service: Service | undefined = result.services?.[0];
+      const arnPrefix = taskDefinition.split(":task-definition/")[0];
+      const clusterArn = cluster.startsWith("arn:") ? cluster : `${arnPrefix}:cluster/${cluster}`;
+      const clusterName = clusterArn.split(":cluster/")[1];
+      const expectedArn = `${arnPrefix}:service/${clusterName}/${spec.name}`;
+      if (
+        result.failures?.length ||
+        result.services?.length !== 1 ||
+        !service ||
+        service.serviceArn !== expectedArn ||
+        service.clusterArn !== clusterArn ||
+        service.serviceName !== spec.name ||
+        !service.tags?.some((tag) => tag.key === deploymentOwnerTag && tag.value === owner)
+      ) {
+        throw new AdapterExecutionError("Cannot establish ECS service ownership.");
+      }
+      const primary = service.deployments?.find((deployment) => deployment.status === "PRIMARY");
+      if (service.taskDefinition !== taskDefinition || (primary && primary.taskDefinition !== taskDefinition)) {
+        throw new AdapterExecutionError("ECS did not observe the expected service deployment.");
+      }
+      const resolution = hasSupersededFailedDeployment(service) ? await resolveCurrentServiceDeployment(client, service) : undefined;
+      const status = serviceStatus(service, resolution);
+      if (status === "failed" || status === "deleted") throw new AdapterExecutionError(`ECS service is ${status}.`);
+      const desired = spec.scale?.min ?? 1;
+      const ready =
+        status === "ready" &&
+        service.status === "ACTIVE" &&
+        service.desiredCount === desired &&
+        primary?.rolloutState === "COMPLETED" &&
+        (primary.runningCount ?? -1) >= desired;
+      return { id: service.serviceArn, provider, name: spec.name, status: ready ? "ready" : "deploying", metadata: { revision: taskDefinition } };
+    }
+  };
+}
+
 function defaultClient(options: ECSAdapterOptions): ECSClientLike {
-  return new ECSClient({ region: options.region });
+  return new ECSClient({ ...options.clientOptions, region: options.region });
 }
 
 function classifiedClient(client: ECSClientLike): ECSClientLike {
@@ -655,6 +734,7 @@ export function ecs(options: ECSAdapterOptions): CapsuleAdapter {
       }
     },
     service: {
+      recovery: serviceRecovery(options, getClient),
       deploy: async (spec: DeployServiceSpec, context: AdapterContext): Promise<ServiceDeployment> => {
         const startedAt = new Date();
         const policy = context.evaluatePolicy({ env: spec.env });
