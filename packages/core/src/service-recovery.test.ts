@@ -97,11 +97,14 @@ test("fresh approval may resume the same deployment but a denied grant blocks re
     new Capsule({
       adapter: f.adapter,
       deploymentStatePath: f.state,
+      receipts: true,
       policy: { approvals: { required: true } }
     }).service.deploy({ ...spec, approval: { id, approved, capabilities: ["service.deploy"] } });
   expect((await deploy("original", true)).status).toBe("ready");
   await expect(deploy("denied", false)).rejects.toThrow(/approval/i);
-  expect((await deploy("fresh", true)).status).toBe("ready");
+  const resumed = await deploy("fresh", true);
+  expect(resumed.status).toBe("ready");
+  expect(resumed.receipt?.policy.applied.approvals?.required).toBe(true);
   expect(f.deploy).toHaveBeenCalledTimes(1);
   expect(f.observe).toHaveBeenCalledTimes(2);
 });

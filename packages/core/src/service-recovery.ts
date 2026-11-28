@@ -73,6 +73,7 @@ export async function recoverableDeploy(
             capabilityPath: "service.deploy",
             startedAt,
             image: spec.image,
+            policy: context.evaluatePolicy({ env: spec.env }),
             resource: { id: result.id, name: result.name, status: result.status },
             metadata: { recovered: !intent.create }
           })

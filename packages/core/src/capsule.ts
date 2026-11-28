@@ -320,8 +320,11 @@ export class Capsule {
     };
 
     this.service = {
-      deploy: async (spec: DeployServiceSpec) => {
+      deploy: async (input: DeployServiceSpec) => {
         this.require("service.deploy");
+        const path = this.options.deploymentStatePath;
+        // A durable intent, its approval and the eventual create must all refer to the same request.
+        const spec = path === undefined ? input : structuredClone(input);
         const policyInput = {
           env: spec.env,
           approval: spec.approval,
@@ -331,7 +334,6 @@ export class Capsule {
         this.evaluateOperationPolicy("service.deploy", policyInput);
         const { service, provider } = this.options.adapter;
         if (!service) throw new UnsupportedCapabilityError("service.deploy");
-        const path = this.options.deploymentStatePath;
         return this.withContext(
           (context) =>
             path === undefined
