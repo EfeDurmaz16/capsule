@@ -65,7 +65,7 @@ flowchart LR
 
 ## Status
 
-Capsule is pre-1.0 and **not published to npm yet**. The `@capsule-sdk/*` package names in this README are the reserved names for the first release; today you run Capsule from this repository. You need Node 22 or later and pnpm 10 (`@capsule-sdk/store-sqlite` needs Node 24, and building the bridge worker executable needs Node 26):
+Capsule is pre-1.0 and **not published to npm yet**. The `@capsule-sdk/*` package names in this README are the package names configured for the first release; today you run Capsule from this repository. You need Node 22 or later and pnpm 10 (`@capsule-sdk/store-sqlite` needs Node 24, and building the bridge worker executable needs Node 26):
 
 ```bash
 git clone https://github.com/EfeDurmaz16/capsule.git

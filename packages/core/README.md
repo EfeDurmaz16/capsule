@@ -2,7 +2,11 @@
 
 Run a command in a local Docker sandbox, read its output, and clean up the container from JavaScript. The same sandbox methods work with other adapters that declare those capabilities.
 
-## Try it from a blank project
+## Install after the first npm release
+
+In a Node.js 22+ project, run `npm install @capsule-sdk/core @capsule-sdk/docker`. Start Docker and check `docker info`. Pull the example image with `docker pull debian:bookworm-slim`, then follow [Run a sandbox](#run-a-sandbox).
+
+## Try it before publication
 
 Use Node.js 22+, pnpm 10.32.1, and a running Docker Engine. From the Capsule checkout, build the core and Docker packages and install their local tarballs in a new directory.
 
@@ -38,6 +42,8 @@ npm init -y
 npm install "$archives"/capsule-sdk-core-*.tgz "$archives"/capsule-sdk-docker-*.tgz
 docker image inspect debian:bookworm-slim >/dev/null 2>&1 || docker pull debian:bookworm-slim
 ```
+
+## Run a sandbox
 
 Save this as `run.mjs` in the new app directory.
 

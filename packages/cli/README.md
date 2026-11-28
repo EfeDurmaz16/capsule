@@ -2,6 +2,10 @@
 
 Use the CLI to inspect provider capabilities and exercise provider integrations from a terminal or an agent that consumes JSON.
 
+## Install after the first npm release
+
+In a Node.js 22+ project, run `npm install --save-dev @capsule-sdk/cli`. npm installs the provider adapters as dependencies. Continue with [Run an emulator](#run-an-emulator).
+
 ## Try the CLI before publication
 
 From the Capsule checkout, use Node.js 22+ and pnpm 10.32.1 to pack the CLI with its workspace dependencies. npm installs the remaining third-party dependencies.
@@ -21,6 +25,8 @@ cd "$demo"
 npm init -y
 npm install "$archives/"*.tgz
 ```
+
+## Run an emulator
 
 Inspect the available operations and run the E2B lifecycle against a local API emulator. The commands use the installed binary in the new app.
 
