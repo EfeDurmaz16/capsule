@@ -10,13 +10,13 @@ Capsule adapters correspond to service APIs. EC2, ECS and Lambda have different 
 
 Add a provider-oriented spelling for discovery and configuration. Preserve the existing service packages and their public named exports.
 
-| Public target | Proposed TypeScript call | Existing import remains supported |
-| --- | --- | --- |
-| `aws.ec2` | `aws.ec2(options)` | `ec2` from `@capsule-sdk/ec2` |
-| `aws.ecs` | `aws.ecs(options)` | `ecs` from `@capsule-sdk/ecs` |
-| `aws.lambda` | `aws.lambda(options)` | `lambda` from `@capsule-sdk/lambda` |
-| `gcp.gce` | `gcp.gce(options)` | `gce` from `@capsule-sdk/gce` |
-| `gcp.cloud-run` | `gcp.cloudRun(options)` | `cloudRun` from `@capsule-sdk/cloud-run` |
+| Public target   | Proposed TypeScript call | Existing import remains supported        |
+| --------------- | ------------------------ | ---------------------------------------- |
+| `aws.ec2`       | `aws.ec2(options)`       | `ec2` from `@capsule-sdk/ec2`            |
+| `aws.ecs`       | `aws.ecs(options)`       | `ecs` from `@capsule-sdk/ecs`            |
+| `aws.lambda`    | `aws.lambda(options)`    | `lambda` from `@capsule-sdk/lambda`      |
+| `gcp.gce`       | `gcp.gce(options)`       | `gce` from `@capsule-sdk/gce`            |
+| `gcp.cloud-run` | `gcp.cloudRun(options)`  | `cloudRun` from `@capsule-sdk/cloud-run` |
 
 Proposed aggregate usage after the namespace packages ship:
 
