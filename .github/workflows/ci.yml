@@ -36,7 +36,7 @@ jobs:
       - name: Install locked providers
         run: terraform init -backend=false -input=false -lockfile=readonly
 
-      - name: Verify image-only plan with mock providers
+      - name: Verify image-only diff against provider plans
         run: node verify-plan.mjs
 
   verify:
