@@ -9,7 +9,6 @@ import {
   RunTaskCommand,
   StopTaskCommand,
   UpdateServiceCommand,
-  type ECSClientConfig,
   type TaskDefinition,
   type Service,
   type ServiceDeployment as EcsServiceDeployment,
