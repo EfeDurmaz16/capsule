@@ -122,6 +122,8 @@ After the first npm release the install will be the usual per-adapter form:
 pnpm add @capsule-sdk/core @capsule-sdk/docker
 ```
 
+Try the [Cloud Run and ECS deployment example](examples/dual-deploy/README.md) to recover a deployment after a lost create response on either local emulator.
+
 Install only the adapters you use. `@capsule-sdk/mock` is for tests and examples; it never calls real provider APIs. The full release gate is tracked in [release operations](docs/release-rollback.md).
 
 ### Verification status

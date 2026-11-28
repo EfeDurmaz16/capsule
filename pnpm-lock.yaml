@@ -99,6 +99,21 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
+  examples/dual-deploy:
+    dependencies:
+      '@aws-sdk/client-ecs':
+        specifier: ^3.955.0
+        version: 3.1045.0
+      '@capsule-sdk/cloud-run':
+        specifier: workspace:*
+        version: link:../../packages/cloud-run
+      '@capsule-sdk/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@capsule-sdk/ecs':
+        specifier: workspace:*
+        version: link:../../packages/ecs
+
   examples/policy-receipts:
     dependencies:
       '@capsule-sdk/core':

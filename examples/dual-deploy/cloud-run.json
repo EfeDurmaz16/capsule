@@ -1,0 +1,6 @@
+{
+  "provider": "cloud-run",
+  "image": "example.invalid/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "projectId": "capsule-demo",
+  "location": "us-central1"
+}

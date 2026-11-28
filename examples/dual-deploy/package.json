@@ -1,0 +1,11 @@
+{
+  "name": "@capsule-sdk/example-dual-deploy",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@aws-sdk/client-ecs": "^3.955.0",
+    "@capsule-sdk/cloud-run": "workspace:*",
+    "@capsule-sdk/core": "workspace:*",
+    "@capsule-sdk/ecs": "workspace:*"
+  }
+}

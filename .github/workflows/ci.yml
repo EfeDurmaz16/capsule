@@ -44,6 +44,9 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Recover interrupted Cloud Run and ECS deployments on loopback
+        run: node --test examples/dual-deploy/*.test.mjs
+
       - name: Release audit
         run: pnpm release:audit
 
