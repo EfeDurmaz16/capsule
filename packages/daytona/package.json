@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@capsule-sdk/core": "workspace:*",
-    "@daytona/sdk": "^0.175.0"
+    "@daytona/sdk": "^0.214.0"
   },
   "devDependencies": {
     "@capsule-sdk/test-utils": "workspace:*",
