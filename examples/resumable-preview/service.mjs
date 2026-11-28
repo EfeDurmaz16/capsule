@@ -1,6 +1,6 @@
 import { CloudRunClient } from "@capsule-sdk/cloud-run";
-import { providerErrorStatus, readBoundedText, resourceLocator } from "@capsule-sdk/core";
-import { GoogleAuth } from "google-auth-library";
+import { providerErrorStatus, resourceLocator } from "@capsule-sdk/core";
+import { verifyPreviewHealth } from "./health.mjs";
 
 const ownerLabel = "capsule-owner";
 
@@ -13,13 +13,6 @@ export function createServiceResource(config, dependencies = {}) {
   if (typeof serviceAccount !== "string" || !/^[^@\s]+@[^@\s]+\.gserviceaccount\.com$/.test(serviceAccount))
     throw new Error("A runtime service account is required.");
   const client = dependencies.client ?? new CloudRunClient({ projectId: gcpProject, location });
-  const request = dependencies.fetch ?? fetch;
-  const getIdToken =
-    dependencies.getIdToken ??
-    (async (audience) => {
-      const auth = await new GoogleAuth().getIdTokenClient(audience);
-      return auth.idTokenProvider.fetchIdToken(audience);
-    });
 
   function fullName(name, project = gcpProject) {
     if (!/^[a-z](?:[a-z0-9-]{0,47}[a-z0-9])?$/.test(name)) throw new Error("Invalid Cloud Run service name.");
@@ -102,33 +95,7 @@ export function createServiceResource(config, dependencies = {}) {
         throw new Error("Cloud Run preview revision is not ready.");
       }
       if (service.invokerIamDisabled || service.template?.containers?.[0]?.image !== image) throw new Error("Unexpected Cloud Run invocation policy or image.");
-      const uri = new URL(service.uri);
-      if (uri.protocol !== "https:" || !uri.hostname.endsWith(".run.app") || uri.port || uri.username || uri.password || uri.href !== uri.origin + "/") {
-        throw new Error("Invalid Cloud Run service URI.");
-      }
-      const token = await getIdToken(uri.origin);
-      const response = await request(new URL("/healthz", uri), {
-        headers: { authorization: `Bearer ${token}` },
-        redirect: "error",
-        signal: AbortSignal.timeout(15_000)
-      });
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw new Error(`Cloud Run health check returned HTTP ${response.status}.`);
-      }
-      const { text, truncation } = await readBoundedText(response, 4096);
-      if (truncation.truncated) throw new Error("Cloud Run health response exceeded 4 KiB.");
-      const health = JSON.parse(text);
-      if (
-        typeof branchId !== "string" ||
-        !branchId ||
-        health.database !== "ok" ||
-        health.branchId !== branchId ||
-        health.revision !== revision.split("/").at(-1)
-      ) {
-        throw new Error("Cloud Run health check did not confirm the preview branch and revision.");
-      }
-      return { url: uri.origin, revision: health.revision, branchId: health.branchId };
+      return verifyPreviewHealth({ url: service.uri, revision, branchId }, dependencies);
     }
   };
 }
