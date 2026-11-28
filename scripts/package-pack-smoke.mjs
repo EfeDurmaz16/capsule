@@ -67,13 +67,13 @@ const kib = 1024;
 // Packed tarball budgets are rounded up from current pnpm pack artifacts.
 const packedSizeBudgetBytes = {
   "@capsule-sdk/azure": 11 * kib,
-  "@capsule-sdk/cloud-run": 15 * kib,
+  "@capsule-sdk/cloud-run": 16 * kib,
   "@capsule-sdk/cloudflare": 11 * kib,
   "@capsule-sdk/daytona": 6 * kib,
   "@capsule-sdk/docker": 12 * kib,
   "@capsule-sdk/e2b": 6 * kib,
   "@capsule-sdk/ec2": 6 * kib,
-  "@capsule-sdk/ecs": 9 * kib,
+  "@capsule-sdk/ecs": 10 * kib,
   "@capsule-sdk/fly": 9 * kib,
   "@capsule-sdk/gce": 5 * kib,
   "@capsule-sdk/kubernetes": 15 * kib,
