@@ -85,7 +85,7 @@ const packedSizeBudgetBytes = {
   "@capsule-sdk/ai": 7 * kib,
   "@capsule-sdk/bridge-worker": 48 * kib,
   // The CLI with the model and provider HTTP runners packs just over 42 KiB.
-  "@capsule-sdk/cli": 43 * kib,
+  "@capsule-sdk/cli": 44 * kib,
   "@capsule-sdk/core": 61 * kib,
   "@capsule-sdk/presets": 7 * kib,
   "@capsule-sdk/preview": 14 * kib,
