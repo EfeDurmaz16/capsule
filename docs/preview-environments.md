@@ -1,5 +1,7 @@
 # Preview Environments
 
+For a runnable Neon branch and private Cloud Run service with durable resume and ownership checks, see the [two-provider preview experiment](../examples/resumable-preview/README.md).
+
 A preview environment is a composition primitive.
 
 Typical flow:
