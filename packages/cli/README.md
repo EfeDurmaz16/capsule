@@ -4,7 +4,7 @@ Use the CLI to inspect provider capabilities and exercise provider integrations 
 
 ## Install after the first npm release
 
-In a Node.js 22+ project, run `npm install --save-dev @capsule-sdk/cli`. npm installs the provider adapters as dependencies. Continue with [Run an emulator](#run-an-emulator).
+With Node.js 22+, run `npm install -D @capsule-sdk/cli`, then [run an emulator](#run-an-emulator).
 
 ## Try the CLI before publication
 
@@ -17,7 +17,7 @@ archives=$(mktemp -d)
 pnpm --filter-prod '@capsule-sdk/cli...' pack --pack-destination "$archives"
 ```
 
-If you already have the tarballs, set `archives` to their absolute directory path and start here.
+Set `archives` to the tarball directory.
 
 ```sh
 demo=$(mktemp -d)
@@ -28,7 +28,7 @@ npm install "$archives/"*.tgz
 
 ## Run an emulator
 
-Inspect the available operations and run the E2B lifecycle against a local API emulator. The commands use the installed binary in the new app.
+Run E2B with the installed CLI.
 
 ```sh
 ./node_modules/.bin/capsule emulate list --provider e2b --json
