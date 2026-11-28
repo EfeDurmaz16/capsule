@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   AdapterExecutionError,
   PendingOperationError,
@@ -51,6 +51,7 @@ const adapter = "cloud-run";
 const adapterVersion = "0.1.1";
 const providerApiVersion = "run.googleapis.com/v2";
 const loggingApiVersion = "logging.googleapis.com/v2";
+const recoveryOwnerLabel = "capsule-owner";
 
 export const cloudRunCapabilities: CapabilityMap = {
   sandbox: {
@@ -171,7 +172,16 @@ function rejectCommandHealthcheck(spec: { healthcheck?: { command?: string[] | s
   }
 }
 
-function serviceBody(spec: DeployServiceSpec) {
+// Cloud Run requires a service-name prefix and a maximum total revision length of 63.
+function ownedRevision(name: string, owner: string): string {
+  const suffix = createHash("sha256")
+    .update(owner)
+    .digest("hex")
+    .slice(0, 62 - name.length);
+  return `${name}-${suffix}`;
+}
+
+function serviceBody(spec: DeployServiceSpec, deploymentOwner?: string) {
   if (!spec.image) {
     throw new AdapterExecutionError("Cloud Run service.deploy requires spec.image. Source deploy is not implemented.");
   }
@@ -179,6 +189,7 @@ function serviceBody(spec: DeployServiceSpec) {
   return {
     labels: labelsWithOperationTag(spec.labels, spec.idempotencyKey, "service.deploy"),
     template: {
+      ...(deploymentOwner ? { revision: ownedRevision(spec.name, deploymentOwner) } : {}),
       scaling: {
         minInstanceCount: spec.scale?.min,
         maxInstanceCount: spec.scale?.max
@@ -310,6 +321,22 @@ function serviceStatus(service: CloudRunService): ServiceDeployment["status"] {
   if (readyCondition?.state === "CONDITION_SUCCEEDED") return "ready";
   if (service.latestReadyRevision && service.latestReadyRevision === service.latestCreatedRevision) return "ready";
   return "deploying";
+}
+
+// Admin v2 uses revision IDs and fully qualified revision resource names. Normalize only inside the observed service.
+function revisionId(client: CloudRunClient, serviceId: string, reference?: string): string | undefined {
+  if (!reference) return undefined;
+  const [serviceName, revision] = reference.split("/revisions/");
+  if (revision === undefined) return /^[a-z0-9-]+$/.test(reference) ? reference : undefined;
+  if (
+    reference !== `${serviceName}/revisions/${revision}` ||
+    !/^[a-z0-9-]+$/.test(revision) ||
+    !serviceName.startsWith("projects/") ||
+    !client.scopedName("services", serviceName).endsWith(`/services/${serviceId}`)
+  ) {
+    throw new AdapterExecutionError("Cloud Run revision is outside the deployment's service.");
+  }
+  return revision;
 }
 
 function serviceOperationStatus(operation: CloudRunOperation): ServiceDeployment["status"] {
@@ -596,12 +623,63 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
       }
     },
     service: {
+      recovery: {
+        scope: JSON.stringify([options.baseUrl ?? "https://run.googleapis.com/v2", options.projectId, options.projectNumber, options.location]),
+        ownerLabel: recoveryOwnerLabel,
+        async validate(spec) {
+          getClient().resource("services", spec.name);
+          if (!/^[a-z](?:[a-z0-9-]{0,47}[a-z0-9])?$/.test(spec.name)) throw new AdapterExecutionError("Expected a valid Cloud Run service name.");
+          if (!spec.image || !/^.+@sha256:[0-9a-f]{64}$/.test(spec.image))
+            throw new AdapterExecutionError("Cloud Run deploy recovery requires a pinned image digest.");
+          rejectCommandHealthcheck(spec, "service.deploy");
+        },
+        async observe(spec, owner) {
+          const client = getClient();
+          const name = client.resource("services", spec.name);
+          let service: CloudRunService;
+          try {
+            service = await client.getService(name);
+          } catch (error) {
+            if (providerErrorStatus(error) === 404) return null;
+            throw error;
+          }
+          // Google may return the numeric project number instead of the configured project ID.
+          if (
+            !service.name?.startsWith("projects/") ||
+            !client.scopedName("services", service.name).endsWith(`/services/${spec.name}`) ||
+            service.labels?.[recoveryOwnerLabel] !== owner
+          ) {
+            throw new AdapterExecutionError("Cloud Run service identity or owner differs from the deployment.");
+          }
+          if (service.template?.containers?.length !== 1 || service.template.containers[0]?.image !== spec.image) {
+            throw new AdapterExecutionError("Cloud Run service image differs from the deployment.");
+          }
+          const status = serviceStatus(service);
+          if (status === "failed" || status === "deleted") throw new AdapterExecutionError(`Cloud Run service is ${status}.`);
+          const expectedRevision = ownedRevision(spec.name, owner);
+          const revision = revisionId(client, spec.name, service.latestReadyRevision);
+          const ready =
+            status === "ready" &&
+            revision &&
+            revision === revisionId(client, spec.name, service.latestCreatedRevision) &&
+            service.trafficStatuses?.some((traffic) => traffic.percent === 100 && revisionId(client, spec.name, traffic.revision) === revision);
+          if (ready && revision !== expectedRevision) throw new AdapterExecutionError("Cloud Run is serving a different revision than this deployment.");
+          return {
+            id: service.name,
+            provider,
+            name: spec.name,
+            status: ready ? "ready" : "deploying",
+            url: service.uri,
+            metadata: { revision: service.latestReadyRevision }
+          };
+        }
+      },
       deploy: async (spec: DeployServiceSpec, context: AdapterContext): Promise<ServiceDeployment> => {
         const startedAt = new Date();
         const policy = context.evaluatePolicy({ env: spec.env });
         const client = getClient();
         const serviceName = client.resource("services", spec.name);
-        const create = await client.createService(spec.name, serviceBody(spec));
+        const create = await client.createService(spec.name, serviceBody(spec, context.deploymentOwner));
         const operation = await client.waitOperation(create);
         const status = serviceOperationStatus(operation);
         const service = status === "ready" ? await client.getService(serviceName) : isService(operation.response) ? operation.response : {};

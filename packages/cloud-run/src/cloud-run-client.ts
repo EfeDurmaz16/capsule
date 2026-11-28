@@ -82,6 +82,8 @@ export interface CloudRunCondition {
 
 export interface CloudRunService {
   name: string;
+  labels?: Record<string, string>;
+  template?: { containers?: Array<{ image?: string }> };
   uri?: string;
   reconciling?: boolean;
   terminalCondition?: CloudRunCondition;
