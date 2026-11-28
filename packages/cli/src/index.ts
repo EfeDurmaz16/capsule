@@ -1932,6 +1932,8 @@ function isShellCompletionTarget(value: string | undefined): value is ShellCompl
 export function createShellCompletionScript(shell: ShellCompletionTarget): string {
   const commands = completionWordList(completionCommands);
   const providers = completionWordList(completionProviders);
+  const emulateProviders = completionWordList(emulationCatalog().providers.map(({ provider }) => provider));
+  const modes = completionWordList(Object.keys(emulationModes));
   const recipes = completionWordList(completionRecipes);
   const shells = completionWordList(completionShells);
   const flags = completionWordList(completionOptions);
@@ -1939,7 +1941,7 @@ export function createShellCompletionScript(shell: ShellCompletionTarget): strin
   if (shell === "bash") {
     return `# capsule bash completion
 _capsule_completions() {
-  local cur prev commands providers recipes shells flags
+  local cur prev commands providers recipes shells flags word
   COMPREPLY=()
   cur="\${COMP_WORDS[COMP_CWORD]}"
   prev="\${COMP_WORDS[COMP_CWORD-1]}"
@@ -1948,6 +1950,17 @@ _capsule_completions() {
   recipes="${recipes}"
   shells="${shells}"
   flags="${flags}"
+
+  for word in "\${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
+    [[ "$word" == -* ]] && continue
+    if [[ "$word" == emulate ]]; then
+      case "$prev" in
+        --provider) COMPREPLY=( $(compgen -W "${emulateProviders}" -- "$cur") ); return ;;
+        --mode) COMPREPLY=( $(compgen -W "${modes}" -- "$cur") ); return ;;
+      esac
+    fi
+    break
+  done
 
   case "$prev" in
     --adapter|--provider|--left|--right)
@@ -1977,9 +1990,18 @@ complete -F _capsule_completions capsule`;
     return `#compdef capsule
 
 _capsule() {
-  local -a commands providers recipes shells flags
+  local -a commands providers recipes shells flags modes
+  local word
   commands=(${commands})
   providers=(${providers})
+  for word in "\${words[@]:1}"; do
+    [[ "$word" == -* ]] && continue
+    if [[ "$word" == emulate ]]; then
+      providers=(${emulateProviders})
+      modes=(${modes})
+    fi
+    break
+  done
   recipes=(${recipes})
   shells=(${shells})
   flags=(${completionOptions.map((option) => `'${option}'`).join(" ")})
@@ -1995,6 +2017,7 @@ _capsule() {
     arg)
       case \${words[CURRENT-1]} in
         --adapter|--provider|--left|--right) _describe 'provider' providers ;;
+        --mode) _describe 'mode' modes ;;
         --recipe) _describe 'recipe' recipes ;;
         completion) _describe 'shell' shells ;;
         *) _describe 'option' flags ;;
@@ -2010,13 +2033,15 @@ _capsule "$@"`;
     "complete -c capsule -f",
     ...completionCommands.map((command) => `complete -c capsule -n "__fish_use_subcommand" -a "${command}"`),
     `complete -c capsule -l adapter -xa "${providers}"`,
-    `complete -c capsule -l provider -xa "${providers}"`,
+    `complete -c capsule -n "not __fish_seen_subcommand_from emulate" -l provider -xa "${providers}"`,
+    `complete -c capsule -n "__fish_seen_subcommand_from emulate" -l provider -xa "${emulateProviders}"`,
+    `complete -c capsule -n "__fish_seen_subcommand_from emulate; and __fish_seen_subcommand_from run" -l mode -xa "${modes}"`,
     `complete -c capsule -l left -xa "${providers}"`,
     `complete -c capsule -l right -xa "${providers}"`,
     `complete -c capsule -l recipe -xa "${recipes}"`,
     `complete -c capsule -n "__fish_seen_subcommand_from completion" -a "${shells}"`,
     ...completionOptions
-      .filter((option) => !["--adapter", "--provider", "--left", "--right", "--recipe"].includes(option))
+      .filter((option) => !["--adapter", "--provider", "--left", "--right", "--recipe", "--mode"].includes(option))
       .map((option) => `complete -c capsule -l ${fishLongOption(option)}`)
   ].join("\n");
 }
@@ -2888,7 +2913,7 @@ function requireCapability(capsule: Capsule, adapter: string | undefined, path: 
 async function runEmulateCommand(parsed: ParsedArgs): Promise<void> {
   const provider = parsed.provider;
   if (provider !== undefined && !isEmulationProvider(provider)) {
-    throw usageError(`Unknown emulation provider "${provider}".`, "invalid_arguments", { hint: "Run capsule emulate list for providers." });
+    throw usageError(`Unknown emulation provider "${provider}".`, "invalid_arguments", { next: ["capsule", "emulate", "list"] });
   }
 
   if (parsed.rest[0] === "list") {
@@ -2904,7 +2929,7 @@ async function runEmulateCommand(parsed: ParsedArgs): Promise<void> {
   }
 
   if (provider === undefined) {
-    throw usageError("Missing --provider.", "missing_value", { hint: "Run capsule emulate list for providers." });
+    throw usageError("Missing --provider.", "missing_value", { next: ["capsule", "emulate", "list"] });
   }
   const mode = parsed.mode ?? "model";
   if (!Object.hasOwn(emulationModes, mode)) {

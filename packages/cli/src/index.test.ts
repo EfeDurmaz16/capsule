@@ -1,9 +1,11 @@
+import { spawnSync } from "node:child_process";
 import { generateKeyPairSync, sign as signWithKey } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createReceipt, explainPolicy } from "@capsule-sdk/core";
 import { describe, expect, test, vi } from "vitest";
+import { emulationCatalog, emulationModes } from "./emulate-catalog.js";
 import {
   applyCapsuleConfig,
   classifyProvider,
@@ -575,6 +577,35 @@ describe("CLI shell completions", () => {
     } finally {
       log.mockRestore();
     }
+  });
+
+  test("uses the emulation catalog for shell completion values", () => {
+    const providers = emulationCatalog()
+      .providers.map(({ provider }) => provider)
+      .join(" ");
+    const modes = Object.keys(emulationModes).join(" ");
+    const fish = createShellCompletionScript("fish");
+    expect(fish).toContain(`__fish_seen_subcommand_from emulate" -l provider -xa "${providers}"`);
+    expect(fish).toContain(`__fish_seen_subcommand_from run" -l mode -xa "${modes}"`);
+    const zsh = createShellCompletionScript("zsh");
+    expect(zsh).toContain(`providers=(${providers})`);
+    expect(zsh).toContain(`modes=(${modes})`);
+  });
+
+  test.skipIf(process.platform === "win32")("completes the real bash command line in emulation context", () => {
+    const script = createShellCompletionScript("bash");
+    const complete = (...words: string[]) => {
+      const result = spawnSync(
+        "bash",
+        ["-c", script + '\nCOMP_WORDS=("capsule" "$@"); COMP_CWORD=$#; _capsule_completions; printf "%s\\n" "${COMPREPLY[@]}"', "--", ...words],
+        { encoding: "utf8" }
+      );
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.trim().split("\n");
+    };
+    expect(complete("--json", "emulate", "run", "--provider", "")).toEqual(emulationCatalog().providers.map(({ provider }) => provider));
+    expect(complete("emulate", "run", "--mode", "")).toEqual(Object.keys(emulationModes));
+    expect(complete("doctor", "--provider", "mock-")).toContain("mock-neon");
   });
 
   test("rejects unsupported completion shells", async () => {

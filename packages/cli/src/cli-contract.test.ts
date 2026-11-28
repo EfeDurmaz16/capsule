@@ -101,7 +101,11 @@ describe.skipIf(process.platform === "win32")("capsule CLI contract", () => {
 
     const invalid = capsule(["emulate", "run", "--provider", "__proto__", "--json"]);
     expect(invalid).toMatchObject({ status: 2, stdout: "", dockerCalls: [] });
-    expect(JSON.parse(invalid.stderr)).toMatchObject({ reason: "invalid_arguments" });
+    const next = [{ command: "capsule emulate list", argv: ["capsule", "emulate", "list"] }];
+    expect(JSON.parse(invalid.stderr)).toMatchObject({ reason: "invalid_arguments", next });
+    const missing = capsule(["emulate", "run", "--json"]);
+    expect(missing).toMatchObject({ status: 2, stdout: "", dockerCalls: [] });
+    expect(JSON.parse(missing.stderr)).toMatchObject({ reason: "missing_value", next });
 
     const badMode = capsule(["emulate", "run", "--provider", "vercel", "--mode", "live", "--json"]);
     expect(badMode).toMatchObject({ status: 2, stdout: "", dockerCalls: [] });
