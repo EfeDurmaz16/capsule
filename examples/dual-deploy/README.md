@@ -33,7 +33,7 @@ The tests exercise the installed SDK packages. Use the printed app directory in 
 Choose `cloud-run.json` or `ecs.json` in both terminals. In the first terminal, start the emulator and wait for it to print its listening address:
 
 ```sh
-node emulate.mjs cloud-run.json 8080
+node emulate.mjs cloud-run.json 0 | tee emulator.url
 ```
 
 In a second terminal in the same example directory, use a fresh state file for this deployment. Keep that path for retries:
@@ -41,8 +41,9 @@ In a second terminal in the same example directory, use a fresh state file for t
 ```sh
 config=cloud-run.json
 state=$(mktemp -d)/deploy.sqlite
-node deploy.mjs "$config" "$state" http://127.0.0.1:8080
-node deploy.mjs "$config" "$state" http://127.0.0.1:8080
+endpoint=$(cat emulator.url)
+node deploy.mjs "$config" "$state" "$endpoint"
+node deploy.mjs "$config" "$state" "$endpoint"
 ```
 
 Stop the emulator with Ctrl+C when finished.
