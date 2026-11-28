@@ -486,6 +486,8 @@ describe("preview orchestration", () => {
   test("preserves emulated evidence in child receipts of an emulator preview", async () => {
     const capsule = fakeCapsule([], { evidence: "provider-http" });
     expect(capsule.supportLevel("database.branchCreate")).toBe("emulated");
+    expect(capsule.capabilities().database?.branchCreate).toBe("emulated");
+    expect(validatePreviewPlanCapabilities(plan(capsule)).checked.every(({ result }) => result.actualLevel === "emulated")).toBe(true);
     const result = await createPreviewGraph(plan(capsule));
     expect(result.receipts[0]).toMatchObject({
       type: "database.branch.create",

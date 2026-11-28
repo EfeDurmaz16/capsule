@@ -740,7 +740,17 @@ export class Capsule {
   }
 
   capabilities(): CapabilityMap {
-    return this.options.adapter.capabilities;
+    const { capabilities, evidence } = this.options.adapter;
+    if (!evidence) return capabilities;
+    const effective = structuredClone(capabilities);
+    for (const domainKey of Object.keys(effective) as (keyof CapabilityMap)[]) {
+      const domain: Record<string, SupportLevel | undefined> | undefined = effective[domainKey];
+      if (!domain) continue;
+      for (const [key, level] of Object.entries(domain)) {
+        if (level !== undefined) domain[key] = this.observedSupportLevel(level);
+      }
+    }
+    return effective;
   }
 
   supports(path: CapabilityPath): boolean {
@@ -753,6 +763,11 @@ export class Capsule {
 
   private observedSupportLevel(level: SupportLevel): SupportLevel {
     return this.options.adapter.evidence && level !== "unsupported" ? "emulated" : level;
+  }
+
+  private observedNetworkPolicySupport(override?: SupportLevel): SupportLevel | undefined {
+    const level = override ?? this.options.adapter.capabilities.sandbox?.networkPolicy;
+    return level === undefined ? undefined : this.observedSupportLevel(level);
   }
 
   adapterName(): string {
@@ -803,7 +818,7 @@ export class Capsule {
       ...input,
       capabilityPath: path,
       supportLevel: this.observedSupportLevel(input.supportLevel ?? this.supportLevel(path)),
-      networkPolicySupport: input.networkPolicySupport ?? this.options.adapter.capabilities.sandbox?.networkPolicy
+      networkPolicySupport: this.observedNetworkPolicySupport(input.networkPolicySupport)
     });
     if (this.options.trace) activeTraceFrame()?.span.setAttribute("capsule.policy.decision", decision.decision);
     return decision;
@@ -1032,7 +1047,7 @@ export class Capsule {
           approval: input.approval ?? options.approval,
           capabilityPath,
           supportLevel: level === undefined ? undefined : this.observedSupportLevel(level),
-          networkPolicySupport: input.networkPolicySupport ?? adapter.capabilities.sandbox?.networkPolicy,
+          networkPolicySupport: this.observedNetworkPolicySupport(input.networkPolicySupport),
           resource: input.resource ?? options.resource
         });
       },
@@ -1046,7 +1061,7 @@ export class Capsule {
             metadata: withOperationReceiptMetadata(adapter.evidence ? { ...metadata, providerEvidence: adapter.evidence } : metadata, options),
             provider: adapter.provider,
             adapter: adapter.name,
-            supportLevel: this.observedSupportLevel(input.supportLevel ?? this.supportLevel(input.capabilityPath as CapabilityPath))
+            supportLevel: adapter.evidence ? "emulated" : (input.supportLevel ?? this.supportLevel(input.capabilityPath as CapabilityPath))
           },
           this.options.receiptSigner
         );
