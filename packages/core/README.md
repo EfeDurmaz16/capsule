@@ -15,9 +15,25 @@ pnpm --filter @capsule-sdk/core --filter @capsule-sdk/docker pack --pack-destina
 
 If you already have the tarballs, set `archives` to their absolute directory path and start here.
 
+**Fresh HOME or CI.** Docker Desktop and OrbStack can use a named context stored in your home directory. In the configured shell, capture the active local Unix socket before switching homes:
+
+```sh
+docker context inspect "$(docker context show)" --format '{{.Endpoints.docker.Host}}'
+```
+
+For a `unix:///...` result, ensure the consumer can access that socket. In its shell, substitute the exact URI printed above:
+
+```sh
+unset DOCKER_CONTEXT
+export DOCKER_HOST='unix:///absolute/path/to/docker.sock'
+```
+
+The adapter inherits this environment when it launches Docker. TLS and SSH contexts require their own configuration and credentials in the consumer. Continue once the preflight prints the server version.
+
 ```sh
 demo=$(mktemp -d)
 cd "$demo"
+docker info --format '{{.ServerVersion}}'
 npm init -y
 npm install "$archives"/capsule-sdk-core-*.tgz "$archives"/capsule-sdk-docker-*.tgz
 docker image inspect debian:bookworm-slim >/dev/null 2>&1 || docker pull debian:bookworm-slim
