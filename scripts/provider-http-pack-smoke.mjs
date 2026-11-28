@@ -2,7 +2,7 @@
 // The macOS sandbox applies to every descendant, including native provider clients.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
@@ -104,7 +104,12 @@ try {
         http.receipts.map((receipt) => receipt.capabilityPath),
         providerHttpOperations
       );
+      const adapterPackage = provider === "azure-container-apps" ? "azure" : provider;
+      const manifest = JSON.parse(readFileSync(join(consumer, "node_modules/@capsule-sdk", adapterPackage, "package.json"), "utf8"));
       for (const receipt of http.receipts) {
+        if (receipt.metadata.adapterVersion !== undefined) {
+          assert.equal(receipt.metadata.adapterVersion, manifest.version, provider + ": receipt must identify the installed adapter version");
+        }
         assert.equal(receipt.metadata.providerEvidence, "provider-http");
         assert.equal(receipt.supportLevel, "emulated");
         assert.ok(verifyReceipt(receipt).valid);

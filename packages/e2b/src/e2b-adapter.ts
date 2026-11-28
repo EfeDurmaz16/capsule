@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { CommandExitError, Sandbox as E2BSandbox, type ConnectionOpts } from "e2b";
 import {
   AdapterExecutionError,
@@ -87,7 +88,7 @@ type CleanupAwareError = Error & { cleanup?: E2BSandboxCleanupMetadata };
 
 const provider = "e2b";
 const adapter = "e2b";
-const adapterVersion = "0.1.1";
+const adapterVersion = manifest.version;
 
 export const e2bCapabilities: CapabilityMap = {
   sandbox: {

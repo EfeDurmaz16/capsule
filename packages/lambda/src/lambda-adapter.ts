@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { InvokeCommand, LambdaClient, type LambdaClientConfig } from "@aws-sdk/client-lambda";
 import {
   AdapterExecutionError,
@@ -46,7 +47,7 @@ export interface LambdaAdapterOptions {
 
 const provider = "lambda";
 const adapter = "lambda";
-const adapterVersion = "0.1.1";
+const adapterVersion = manifest.version;
 const providerApiVersion = "2015-03-31";
 
 export const lambdaCapabilities: CapabilityMap = {

@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { readFile } from "node:fs/promises";
 import {
   AdapterExecutionError,
@@ -27,7 +28,7 @@ export interface CloudflareAdapterOptions extends CloudflareClientOptions {
 
 const provider = "cloudflare";
 const adapter = "cloudflare";
-const adapterVersion = "0.1.1";
+const adapterVersion = manifest.version;
 const providerApiVersion = "client/v4";
 
 export const cloudflareCapabilities: CapabilityMap = {
