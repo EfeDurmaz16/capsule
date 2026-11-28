@@ -1,8 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { cloudRun } from "@capsule-sdk/cloud-run";
-import { Capsule, providerErrorStatus } from "@capsule-sdk/core";
-
-const ownerLabel = "capsule-owner";
 
 function collection({ projectId, location }) {
   if (!/^[a-z][a-z0-9-]+$/.test(projectId ?? "") || !/^[a-z]+-[a-z]+[0-9]+$/.test(location ?? "")) {
@@ -11,45 +8,8 @@ function collection({ projectId, location }) {
   return `projects/${projectId}/locations/${location}/services`;
 }
 
-export function makeTarget(config, endpoint) {
-  const services = collection(config);
-  const capsule = new Capsule({
-    adapter: cloudRun({
-      projectId: config.projectId,
-      location: config.location,
-      baseUrl: `${endpoint}/v2`,
-      accessToken: "emulator-token"
-    })
-  });
-  return {
-    async create(name, owner) {
-      await capsule.service.deploy({ name, image: config.image, labels: { [ownerLabel]: owner } });
-    },
-    async observe(name, owner) {
-      let result;
-      try {
-        result = await capsule.service.status({ id: name });
-      } catch (error) {
-        if (providerErrorStatus(error) === 404) return null;
-        throw error;
-      }
-      const service = result.metadata.service;
-      if (service.name !== `${services}/${name}` || service.labels?.[ownerLabel] !== owner) {
-        throw new Error("Cloud Run service identity or owner differs from the deployment.");
-      }
-      if (service.template?.containers?.length !== 1 || service.template.containers[0].image !== config.image) {
-        throw new Error("Cloud Run service image differs from the deployment.");
-      }
-      if (result.status === "failed" || result.status === "deleted") throw new Error(`Cloud Run service is ${result.status}.`);
-      const revision = service.latestReadyRevision;
-      const ready =
-        result.status === "ready" &&
-        revision &&
-        revision === service.latestCreatedRevision &&
-        service.trafficStatuses?.some((traffic) => traffic.revision === revision && traffic.percent === 100);
-      return { serviceId: service.name, revision: revision ?? null, status: ready ? "ready" : "pending" };
-    }
-  };
+export function makeAdapter(config, endpoint) {
+  return cloudRun({ projectId: config.projectId, location: config.location, baseUrl: `${endpoint}/v2`, accessToken: "emulator-token" });
 }
 
 // Stateful subset of Cloud Run Admin v2 used by the local deployment experiment.
@@ -73,7 +33,7 @@ export function makeEmulator(config) {
         const body = JSON.parse(raw);
         if (!body.template?.containers?.[0]?.image) return send(400, { error: { message: "Missing container image." } });
         if (services.has(name)) return send(409, { error: { message: "Service already exists." } });
-        const revision = `${name}-00001-abc`;
+        const revision = body.template.revision ?? `${name}-00001-abc`;
         const service = {
           ...body,
           name: `${path}/${name}`,

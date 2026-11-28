@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import { makeEmulator, makeTarget } from "./ecs.mjs";
+import { Capsule } from "@capsule-sdk/core";
+import { makeAdapter, makeEmulator } from "./ecs.mjs";
 
 const config = JSON.parse(await readFile(new URL("ecs.json", import.meta.url)));
 
@@ -16,22 +19,31 @@ async function fixture(t) {
     server.closeAllConnections();
     return new Promise((resolve) => server.close(resolve));
   });
-  const endpoint = `http://127.0.0.1:${server.address().port}`;
-  return { target: makeTarget(config, endpoint), endpoint, services: emulator.services };
+  const dir = await mkdtemp(join(tmpdir(), "capsule-ecs-deploy-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const adapter = makeAdapter(config, `http://127.0.0.1:${server.address().port}`);
+  const capsule = new Capsule({ adapter, deploymentStatePath: join(dir, "state.sqlite") });
+  return { deploy: (image = config.image) => capsule.service.deploy({ name: "api", image, idempotencyKey: "test-deploy" }), services: emulator.services };
 }
 
 test("ECS rejects a pinned task definition containing a different image before create", async (t) => {
-  const { endpoint, services } = await fixture(t);
-  const image = `example.invalid/api@sha256:${"b".repeat(64)}`;
-  await assert.rejects(makeTarget({ ...config, image }, endpoint).create("api", "owner"), /container image/);
+  const { deploy, services } = await fixture(t);
+  await assert.rejects(deploy(`example.invalid/api@sha256:${"b".repeat(64)}`), /container image/);
   assert.equal(services.size, 0);
 });
 
 test("ECS refuses another owner's service and a ready rollout of another revision", async (t) => {
-  const { target, services } = await fixture(t);
-  await target.create("api", "owner");
-  await assert.rejects(target.observe("api", "stranger"), /ownership/);
-  services.get("api").deployments[0].taskDefinition = config.taskDefinition.replace(/:1$/, ":2");
-  await assert.rejects(target.observe("api", "owner"), /expected service deployment/);
+  const { deploy, services } = await fixture(t);
+  await deploy();
+  const service = services.get("api");
+  service.deployments[0].taskDefinition = config.taskDefinition.replace(/:1$/, ":2");
+  await assert.rejects(deploy(), /expected service deployment/);
+  service.deployments[0].taskDefinition = config.taskDefinition;
+  const expectedArn = service.serviceArn;
+  service.serviceArn = expectedArn.replace(/api$/, "unrelated");
+  await assert.rejects(deploy(), /ownership/);
+  service.serviceArn = expectedArn;
+  service.tags.find((tag) => tag.key === "capsule_deploy_owner").value = "stranger";
+  await assert.rejects(deploy(), /ownership/);
   assert.equal(services.size, 1);
 });

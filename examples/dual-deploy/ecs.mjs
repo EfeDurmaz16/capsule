@@ -1,58 +1,17 @@
-import { DescribeServicesCommand, DescribeTaskDefinitionCommand, ECSClient } from "@aws-sdk/client-ecs";
-import { Capsule } from "@capsule-sdk/core";
 import { ecs } from "@capsule-sdk/ecs";
 
 const ownerTag = "capsule_deploy_owner";
 
-export function makeTarget(config, endpoint) {
-  const { region, cluster, taskDefinition, containerName, subnets, image } = config;
-  const client = new ECSClient({
+export function makeAdapter(config, endpoint) {
+  const { region, cluster, taskDefinition, containerName, subnets } = config;
+  return ecs({
     region,
-    endpoint,
-    maxAttempts: 1,
-    credentials: { accessKeyId: "CAPSULEFIXTURE", secretAccessKey: "local-fixture-only" }
+    cluster,
+    taskDefinition,
+    containerName,
+    subnets,
+    clientOptions: { endpoint, maxAttempts: 1, credentials: { accessKeyId: "CAPSULEFIXTURE", secretAccessKey: "local-fixture-only" } }
   });
-  const capsule = new Capsule({ adapter: ecs({ region, cluster, taskDefinition, containerName, subnets, client }) });
-
-  // ECS deploys a pre-registered task definition. The adapter's image argument cannot override it.
-  async function verifyImage() {
-    const result = await client.send(new DescribeTaskDefinitionCommand({ taskDefinition }));
-    const definition = result.taskDefinition;
-    const container = definition?.containerDefinitions?.find((entry) => entry.name === containerName);
-    if (definition?.taskDefinitionArn !== taskDefinition || container?.image !== image) {
-      throw new Error("ECS task definition or container image differs from the pinned configuration.");
-    }
-  }
-
-  return {
-    async create(name, owner) {
-      await verifyImage();
-      await capsule.service.deploy({ name, image, labels: { [ownerTag]: owner } });
-    },
-
-    async observe(name, owner) {
-      const result = await client.send(new DescribeServicesCommand({ cluster, services: [name], include: ["TAGS"] }));
-      if (!result.services?.length && result.failures?.length === 1 && result.failures[0].reason === "MISSING") return null;
-      const service = result.services?.[0];
-      if (
-        result.failures?.length ||
-        !service?.serviceArn ||
-        service.serviceName !== name ||
-        !service.tags?.some((tag) => tag.key === ownerTag && tag.value === owner)
-      ) {
-        throw new Error("Cannot establish ECS service ownership.");
-      }
-      if (service.taskDefinition !== taskDefinition) throw new Error("ECS service task definition changed.");
-      await verifyImage();
-      const observed = await capsule.service.status({ id: service.serviceArn });
-      const primary = observed.metadata?.deployments?.find((deployment) => deployment.status === "PRIMARY");
-      if (observed.id !== service.serviceArn || primary?.taskDefinition !== taskDefinition || ["failed", "deleted"].includes(observed.status)) {
-        throw new Error("ECS did not observe the expected service deployment.");
-      }
-      const ready = observed.status === "ready" && primary.rolloutState === "COMPLETED" && primary.runningCount >= 1 && observed.metadata.desiredCount >= 1;
-      return { serviceId: service.serviceArn, revision: taskDefinition, status: ready ? "ready" : "pending" };
-    }
-  };
 }
 
 export function makeEmulator(config) {

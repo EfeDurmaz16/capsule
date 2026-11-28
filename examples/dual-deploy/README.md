@@ -30,7 +30,7 @@ node deploy.mjs "$config" "$state" http://127.0.0.1:8080
 
 Stop the emulator with Ctrl+C when finished.
 
-Both commands print the same JSON with `serviceId`, `revision` and `status: "ready"`. The ECS config names a pre-registered task definition and container, which the emulator seeds from configuration. The binding checks the task definition's image because ECS deploys a task definition revision. Cloud Run accepts an image directly.
+Both commands print the same JSON with `serviceId`, `revision` and `status: "ready"`. The ECS config names a pre-registered task definition and container, which the emulator seeds from configuration. The SDK adapter checks the task definition's image because ECS deploys a task definition revision. Cloud Run accepts an image directly.
 
 ## What the interruption test measures
 
@@ -41,6 +41,19 @@ The acceptance test runs the deploy command in a child process. A proxy waits fo
 | Cloud Run | 0                          | 1                                        | 1                       | 0                     |
 | ECS       | 0                          | 1                                        | 1                       | 0                     |
 
-Capsule supplies the service deploy/status operations and real provider clients. The example adds a SQLite intent and provider-specific ownership and revision checks. Those bindings are part of the integration cost. The unchanged application entry point is [deploy.mjs](deploy.mjs).
+## Use the SDK in an application
 
-Each deployment keeps one state file on a durable local filesystem. Its first writer records a unique owner before sending create. Later invocations only observe, verifying ownership and the configured revision before reporting ready. If the first process dies before sending create, or if an accepted resource disappears, the outcome remains unresolved. Inspect it before starting a new deployment. Editing the config or changing the endpoint requires a separate deployment. Stopping the emulator discards its simulated services.
+Configure the adapter and a durable local state path once. Keep the same key for every attempt at one logical deployment:
+
+```js
+const capsule = new Capsule({ adapter, deploymentStatePath: "./deployments.sqlite" });
+const deployment = await capsule.service.deploy({
+  name: "api",
+  image: config.image,
+  idempotencyKey: "deploy-api-v1"
+});
+```
+
+The SDK commits the intent before sending create. On replay it looks up the service through the configured provider and checks its ownership, image and revision before returning ready. A verified service that is still rolling out returns `deploying`; repeat the call to check its progress. The SDK manages the ownership labels, SQLite queries and provider-specific checks. Both targets use this [entry point](deploy.mjs).
+
+Retain the state file on durable local storage between processes. When intent exists but the provider has no matching service (including a crash before create was sent), replay observes without issuing another create. Inspect that deployment before starting another. A key identifies one immutable creation request within that file. Use `service.update` for a new rollout on an existing service. Stopping the emulator discards its simulated services. The previous example-only SQLite format is rejected to prevent an accidental second create.
