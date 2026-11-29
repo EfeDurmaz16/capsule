@@ -41,6 +41,7 @@ import {
   type CloudRunOperation,
   type CloudRunService
 } from "./cloud-run-client.js";
+import { cloudRunEnvName, cloudRunSecretName, cloudRunSecretVersion } from "./service-deploy-config.js";
 
 export interface CloudRunAdapterOptions extends CloudRunClientOptions {
   logRedactionEnv?: Record<string, string>;
@@ -137,7 +138,7 @@ function serviceSecretEnv(spec: DeployServiceSpec): CloudRunSecretEnvEntry[] | u
     throw new AdapterExecutionError("Cloud Run providerOptions.secretEnv must be a map of environment names to secret references.");
   }
   return Object.entries(entries).map(([name, ref]) => {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+    if (!cloudRunEnvName.test(name)) {
       throw new AdapterExecutionError("Cloud Run secret environment variable names must be valid identifiers.");
     }
     if (Object.hasOwn(spec.env ?? {}, name)) {
@@ -151,9 +152,9 @@ function serviceSecretEnv(spec: DeployServiceSpec): CloudRunSecretEnvEntry[] | u
       !Object.hasOwn(ref, "secret") ||
       !Object.hasOwn(ref, "version") ||
       typeof ref.secret !== "string" ||
-      !/^(?:projects\/[A-Za-z0-9_.:-]+\/secrets\/)?[A-Za-z0-9_-]{1,255}$/.test(ref.secret) ||
+      !cloudRunSecretName.test(ref.secret) ||
       typeof ref.version !== "string" ||
-      !/^(?:[1-9][0-9]*|[A-Za-z][A-Za-z0-9_-]{0,62})$/.test(ref.version)
+      !cloudRunSecretVersion.test(ref.version)
     ) {
       throw new AdapterExecutionError("A Cloud Run secret reference needs a Secret Manager name and an explicit version number or alias.");
     }
