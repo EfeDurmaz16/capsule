@@ -153,6 +153,21 @@ Color marks only the `Error:` prefix; the text says the same thing without it. P
 
 With no adapter from a flag or the config, Capsule uses `docker`. An unknown adapter name fails with exit 2 and lists the valid names.
 
+## Resume an interrupted service deployment
+
+Cloud Run and ECS service creation can use a local SQLite intent file. Supply both `--deployment-state` and `--idempotency-key` with an immutable image digest. ECS also needs a task definition ARN pinned to a revision whose container uses that digest.
+
+```sh
+capsule service deploy --adapter cloud-run --project-id "$GOOGLE_CLOUD_PROJECT" \
+  --location us-central1 --name api --image "$IMAGE_DIGEST" \
+  --deployment-state "$STATE_DIR/deployments.sqlite" \
+  --idempotency-key api-release-1 --json
+```
+
+Keep the state in a private, persistent directory and use a stable identifier without secrets as the key. To resume after an interruption, repeat the same command with the same working directory or absolute state path, provider configuration and deployment arguments. A successful response has the usual deployment JSON, with the observed service ID, status and revision. If the status is `deploying`, repeat the command to check progress. If Capsule reports `Deployment is unresolved`, it could not yet confirm the service. Preserve the state and retry the same command. Replaying an existing intent checks ownership and does not submit a second create.
+
+Deploy without these options to use ordinary provider behavior. The recovery command is for create and resume. Use a separate rollout procedure for updates. See the [local interruption example](../examples/dual-deploy/README.md) for Cloud Run and ECS recovery tests.
+
 ## gc
 
 A run can die before it cleans up: `kill -9`, a crash, a closed laptop. `capsule gc` finds what it left and removes it.

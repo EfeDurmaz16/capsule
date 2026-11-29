@@ -41,6 +41,7 @@ config-file s <file> Preview config file
 container-name s <name> ECS container name
 context s <name> Kubernetes context
 database s <name> Neon database name
+deployment-state s <file> Durable SQLite state for service deploy
 domain=domains a <domain> Adapter domain to scaffold (repeatable)
 dry-run b - Show what would run without running it
 entrypoint s <file> Edge entrypoint module
@@ -50,6 +51,7 @@ force b - Overwrite files, or force a provider delete where supported
 function-name s <name> Lambda function name
 hard-delete b - Delete the Neon branch permanently
 id s <id> Resource or receipt id
+idempotency-key s <key> Stable key for one service deployment intent
 image s <image> Container image
 image-id s <ami> EC2 image id
 instance-type s <type> EC2 instance type
@@ -125,6 +127,8 @@ export interface CommandSpec {
   passthrough?: boolean;
   examples: string[];
 }
+
+const serviceOptions = [...executionOptions, "name", "id", "port", "force", "reason", "yes"];
 
 export const commandSpecs: Record<string, CommandSpec> = {
   run: {
@@ -210,11 +214,11 @@ export const commandSpecs: Record<string, CommandSpec> = {
       "service status --id <id> [options]",
       "service delete --id <id> --yes [options]"
     ],
-    options: [...executionOptions, "name", "id", "port", "force", "reason", "yes"],
+    options: [...serviceOptions, "deployment-state", "idempotency-key"],
     actions: {
       deploy: { summary: "Deploy a service (default)" },
-      status: { summary: "Show a service's status", args: ["id"] },
-      delete: { summary: "Delete a service (asks first)", args: ["id"] }
+      status: { summary: "Show a service's status", args: ["id"], options: serviceOptions },
+      delete: { summary: "Delete a service (asks first)", args: ["id"], options: serviceOptions }
     },
     defaultAction: "deploy",
     examples: ["service --adapter cloud-run --project-id <project> --location us-central1 --name api --image <image>"]

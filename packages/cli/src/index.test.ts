@@ -30,6 +30,31 @@ import {
   providerCredentialDiagnostics
 } from "./index.js";
 
+describe("CLI durable service deployment options", () => {
+  test("parses both options for the default deploy action", () => {
+    expect(parse(["service", "--deployment-state", "./state.sqlite", "--idempotency-key", "api-release-1"])).toMatchObject({
+      deploymentState: "./state.sqlite",
+      idempotencyKey: "api-release-1"
+    });
+  });
+
+  test.each([
+    ["--deployment-state", "state.sqlite"],
+    ["--idempotency-key", "api-release-1"],
+    ["--deployment-state= ", "--idempotency-key", "api-release-1"],
+    ["--deployment-state", "state.sqlite", "--idempotency-key="]
+  ])("requires both nonempty options before loading the adapter (%s)", async (...options) => {
+    await expect(main(["service", "deploy", "--adapter", "ecs", ...options])).rejects.toMatchObject({
+      message: expect.stringContaining("must be used together")
+    });
+  });
+
+  test.each(["status", "delete"])("rejects durable deployment options for %s", (action) => {
+    expect(() => parse(["service", action, "api", "--deployment-state", "state.sqlite"])).toThrow(/does not take --deployment-state/);
+    expect(() => parse(["service", action, "api", "--idempotency-key", "api-release-1"])).toThrow(/does not take --idempotency-key/);
+  });
+});
+
 describe("CLI doctor credential diagnostics", () => {
   test("reports configured and missing providers without secret values", () => {
     const diagnostics = providerCredentialDiagnostics({

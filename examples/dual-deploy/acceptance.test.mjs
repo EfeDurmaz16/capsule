@@ -21,7 +21,7 @@ async function listen(t, handler) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function fixture(t, provider, interrupt) {
+async function fixture(t, provider, interrupt, launch = ({ file, state, endpoint }) => ({ args: [join(example, "deploy.mjs"), file, state, endpoint] })) {
   const directory = await mkdtemp(join(tmpdir(), "capsule-dual-deploy-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const file = join(example, `${provider}.json`);
@@ -59,9 +59,9 @@ async function fixture(t, provider, interrupt) {
     upstream.on("error", (error) => outgoing.destroy(error));
     incoming.pipe(upstream);
   });
-  const args = [join(example, "deploy.mjs"), file, join(directory, "state.sqlite"), endpoint];
+  const { args, env } = launch({ config, file, state: join(directory, "state.sqlite"), endpoint });
   function run() {
-    const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, args, { env, cwd: directory, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (data) => {
@@ -131,3 +131,53 @@ for (const provider of ["cloud-run", "ecs"]) {
     assert.equal(f.services.size, 0);
   });
 }
+
+test("capsule service deploy: a second ECS CLI process recovers the first create", { timeout: 30000 }, async (t) => {
+  const cli = fileURLToPath(new URL("../../packages/cli/dist/index.js", import.meta.url));
+  const f = await fixture(t, "ecs", true, ({ config, state, endpoint }) => ({
+    args: [
+      cli,
+      "service",
+      "deploy",
+      "--adapter",
+      "ecs",
+      "--region",
+      config.region,
+      "--cluster",
+      config.cluster,
+      "--task-definition",
+      config.taskDefinition,
+      "--container-name",
+      config.containerName,
+      "--subnet",
+      config.subnets[0],
+      "--name",
+      "api",
+      "--image",
+      config.image,
+      "--deployment-state",
+      state,
+      "--idempotency-key",
+      "api-release-1",
+      "--json"
+    ],
+    env: {
+      AWS_ENDPOINT_URL_ECS: endpoint,
+      AWS_ACCESS_KEY_ID: "CAPSULEFIXTURE",
+      AWS_SECRET_ACCESS_KEY: "local-fixture-only",
+      AWS_EC2_METADATA_DISABLED: "true",
+      AWS_MAX_ATTEMPTS: "1"
+    }
+  }));
+  await interruptAfterCreate(f);
+  const [service] = f.services.values();
+  const recovered = await f.run().closed;
+  assert.equal(recovered.code, 0, recovered.stderr);
+  const deployment = JSON.parse(recovered.stdout);
+  assert.equal(deployment.status, "ready");
+  assert.equal(deployment.id, service.serviceArn);
+  assert.equal(deployment.metadata.revision, service.taskDefinition);
+  assert.equal(f.services.size, 1);
+  assert.equal(f.creates(), 1);
+  assert.doesNotMatch(recovered.stdout + recovered.stderr, /CAPSULEFIXTURE|local-fixture-only/);
+});
