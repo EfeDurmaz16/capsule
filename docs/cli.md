@@ -155,6 +155,17 @@ On an adapter that can list what it labelled (Docker today), `run`, `job run` an
 
 A reused process id reads as `live`, so a resource can be kept that could have gone; it is never the other way round.
 
+## Cloud adapter namespaces
+
+Run `capsule adapter namespaces` to discover qualified AWS and Google Cloud targets. Add `--json` to read each target's CLI availability and SDK package.
+
+```sh
+capsule adapter namespaces --json
+capsule capabilities --adapter gcp.cloud-run --json
+```
+
+`aws.ec2`, `aws.ecs`, `aws.lambda`, and `gcp.cloud-run` are accepted in `--adapter` and in the `adapter` field in `capsule.config.json`. They select the same service adapter as `ec2`, `ecs`, `lambda`, and `cloud-run`. Reports, receipts, and generated project configuration use the existing service adapter names. Discovery lists `gcp.gce` with its SDK package. Use `@capsule-sdk/gce` to run that adapter.
+
 ## doctor
 
 `capsule doctor` checks the machine it runs on, not Capsule's repository: the Node version, whether Docker answers, whether `capsule.config.json` is present and valid, and the provider credential variables. It exits 0 when the selected adapter (`--adapter`, the config, or `docker`) can be used now: Docker reachable for `docker`, required variables set for a cloud adapter. Otherwise it exits 1 and says what is missing on stderr. Adapters that also read a default credential chain (AWS, Google Cloud, Kubernetes) are not blocked by a missing variable. `--provider <name>` limits the credential table.

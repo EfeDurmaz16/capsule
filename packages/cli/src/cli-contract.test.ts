@@ -78,6 +78,30 @@ describe.skipIf(process.platform === "win32")("capsule CLI contract", () => {
     expect(run.dockerCalls).toEqual([]);
   });
 
+  it("uses the same ECS capability report from qualified and legacy adapter names", () => {
+    const flags = ["--cluster", "demo", "--task-definition", "demo:1", "--container-name", "main", "--json"];
+    const legacy = capsule(["capabilities", "--adapter", "ecs", ...flags]);
+    expect(legacy.status).toBe(0);
+    const qualified = capsule(["capabilities", "--adapter", "aws.ecs", ...flags]);
+    expect(qualified).toEqual(legacy);
+    expect(JSON.parse(qualified.stdout).adapter).toBe("ecs");
+
+    const dir = mkdtempSync(join(root, "qualified-adapter-"));
+    writeFileSync(join(dir, "capsule.config.json"), '{"adapter":"aws.ecs"}', "utf8");
+    expect(capsule(["capabilities", ...flags], {}, dir)).toEqual(legacy);
+    expect(capsule(["capabilities", "--adapter", "ecs", ...flags], {}, dir)).toEqual(legacy);
+  });
+
+  it("discovers GCE without offering it as a runnable CLI adapter", () => {
+    const discovery = capsule(["adapter", "namespaces", "--json"]);
+    expect(discovery.status).toBe(0);
+    expect(JSON.parse(discovery.stdout).targets).toContainEqual({ target: "gcp.gce", adapter: "gce", sdkPackage: "@capsule-sdk/gce", cli: false });
+
+    const execution = capsule(["run", "--adapter", "gcp.gce", "--", "node", "job.js"]);
+    expect(execution).toMatchObject({ status: 2, stdout: "", dockerCalls: [] });
+    expect(execution.stderr).toContain('Adapter "gcp.gce" is SDK-only. Use @capsule-sdk/gce.');
+  });
+
   it("strict arguments: stray tokens never join a container command, and options a command does not read fail", () => {
     const stray = capsule(["run", "--image", "busybox", "echo", "hi"]);
     expect(stray.status).toBe(2);

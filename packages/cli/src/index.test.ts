@@ -316,6 +316,20 @@ describe("CLI capability explanations", () => {
     await expect(compareProviderCapabilities("ecs", "e2b")).resolves.toMatchObject({ left: { provider: "ecs" } });
   });
 
+  test("compares qualified cloud adapters using their existing service identities", async () => {
+    const legacy = await compareProviderCapabilities("ecs", "cloud-run");
+    expect(await compareProviderCapabilities("aws.ecs", "gcp.cloud-run")).toEqual(legacy);
+  });
+
+  test.each(["bash", "zsh", "fish"] as const)("%s completes executable qualified adapters", (shell) => {
+    const script = createShellCompletionScript(shell);
+    expect(script).toContain("aws.ec2");
+    expect(script).toContain("aws.ecs");
+    expect(script).toContain("aws.lambda");
+    expect(script).toContain("gcp.cloud-run");
+    expect(script).not.toContain("gcp.gce");
+  });
+
   test("prints remediation hints for unsupported CLI capabilities", async () => {
     await expect(main(["job", "run", "--adapter", "neon", "--image", "node:22"])).rejects.toThrow(
       "neon does not support job.run. Choose another adapter, change the workflow requirements, or use a provider-specific escape hatch for job.run. Docs: https://github.com/EfeDurmaz16/capsule/blob/main/docs/capability-model.md. Safe retry: inspect adapter capabilities or choose a supported adapter before retrying; Capsule failed before provider execution."

@@ -280,11 +280,14 @@ export const commandSpecs: Record<string, CommandSpec> = {
     examples: ["examples run capability-check --dry-run"]
   },
   adapter: {
-    summary: "Scaffold a new adapter package",
-    usage: ["adapter scaffold <provider> --domain <domain> [--out-dir <dir>] [--force]"],
+    summary: "Discover adapter namespaces or scaffold a package",
+    usage: ["adapter namespaces [--json]", "adapter scaffold <provider> --domain <domain> [--out-dir <dir>] [--force]"],
     options: ["provider", "name", "domain", "out-dir", "force"],
-    actions: { scaffold: { summary: "Write the package files", args: ["provider"] } },
-    examples: ["adapter scaffold acme --domain sandbox"]
+    actions: {
+      namespaces: { summary: "List qualified cloud targets and CLI availability" },
+      scaffold: { summary: "Write the package files", args: ["provider"] }
+    },
+    examples: ["adapter namespaces --json", "adapter scaffold acme --domain sandbox"]
   },
   "live-test": {
     summary: "Plan or validate live provider tests",
