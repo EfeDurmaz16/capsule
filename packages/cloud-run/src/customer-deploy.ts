@@ -29,11 +29,13 @@ export interface CustomerDeployGrant extends AuthenticatedPrincipal {
   image: string;
 }
 
+export type CustomerDeployGrantClaim = AuthenticatedPrincipal & { grantId: string; serviceId: string };
+
 interface CustomerDeployDependencies {
   /** Verify the backend session and return the authenticated tenant and subject. */
   authenticate(request: Request): Promise<AuthenticatedPrincipal | undefined>;
   /** Return a trusted, enrolled binding and atomically consume this one-use grant. */
-  claimGrant(input: AuthenticatedPrincipal & { grantId: string; serviceId: string }): Promise<CustomerDeployGrant | undefined>;
+  claimGrant(input: CustomerDeployGrantClaim): Promise<CustomerDeployGrant | undefined>;
   /** Server-owned transport, principally for loopback tests. */
   fetch?: typeof fetch;
   getBrokerAuthorization?: () => Promise<string | null>;
