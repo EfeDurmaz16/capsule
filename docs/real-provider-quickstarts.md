@@ -194,6 +194,8 @@ The opt-in accepts integer durations from one second to 30 days. Capsule sends N
 
 `expiresAt` confirms the scheduled time. Neon deletes expired branches asynchronously, so removal must be observed separately. Neon clears the expiration when a branch is reset. Check your project's eligibility and use expiration only for disposable branches. [Neon branch expiration](https://neon.com/docs/guides/branch-expiration) · [Create branch API](https://neon.com/docs/reference/api/branches/create-project-branch)
 
+For explicit cleanup, keep the returned `project` and branch `id` and pass them to `capsule.database.branch.delete`. Capsule reports a background deletion as pending while Neon reports unfinished operations or the branch is still visible. Retry cleanup with the same project and branch ID under the credentials and approval that cover that resource. An already-absent branch is a successful cleanup. [Delete branch API](https://neon.com/docs/reference/api/branches/delete-project-branch)
+
 ## Cloudflare Workers
 
 Status badges: [credentials: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID] [cost risk: Worker versions, scripts, and routes] [capabilities: edge native] [cleanup: Cloudflare console or future lifecycle APIs]

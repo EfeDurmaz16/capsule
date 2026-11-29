@@ -1333,13 +1333,15 @@ export async function cleanupPreviewEnvironment(
       cleaned.push(cleanedResource);
       dispositions.push({ resource: cleanedResource, disposition, receipt });
     } catch (error) {
-      const leakedResource = cloneWithDisposition(resource, "leaked");
-      failed.push({ resource: leakedResource, error });
+      const pending = error instanceof PendingOperationError;
+      const disposition = pending ? "partial" : "leaked";
+      const remainingResource = cloneWithDisposition(resource, disposition);
+      failed.push({ resource: remainingResource, error });
       dispositions.push({
-        resource: leakedResource,
-        disposition: "leaked",
+        resource: remainingResource,
+        disposition,
         error: errorMessage(error),
-        notes: ["Cleanup was attempted and failed; the resource may still exist at the provider."]
+        notes: [pending ? "The provider has not confirmed removal." : "Cleanup was attempted and failed; the resource may still exist at the provider."]
       });
     }
   }

@@ -132,7 +132,7 @@ describe("neon adapter", () => {
     const capsule = new Capsule({ adapter: neon({ apiKey: "test", branchExpiration: "native", fetch: fetchMock }) });
 
     await expect(capsule.database.branch.create({ project: "project-1", name: "pr-42", ttlMs: 60_000 })).rejects.toMatchObject({
-      effects: { outcome: "unknown", cleanup: { status: "not-attempted", residual: [{ nativeId: "br_test" }] } }
+      effects: { outcome: "unknown", resources: [], cleanup: { status: "not-attempted" } }
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -196,6 +196,29 @@ describe("neon adapter", () => {
 
     expect(deleted.status).toBe("deleted");
     expect(deleted.receipt?.policy?.notes).toContain("Branch was already absent; delete treated as idempotent success.");
+  });
+
+  test("rejects invalid resource IDs before sending a delete request", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    const capsule = new Capsule({ adapter: neon({ apiKey: "test", fetch: fetchMock }) });
+
+    await expect(capsule.database.branch.delete({ project: "project-1", branchId: ".." })).rejects.toThrow("valid project ID and branch ID");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("keeps deletion pending if the branch is still visible after the operations finish", async () => {
+    const branch = { id: "br_test", name: "preview", project_id: "project-1" };
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(response({ branch, operations: [{ id: "op_1", status: "finished" }] }))
+      .mockResolvedValueOnce(response({ branch }));
+    const capsule = new Capsule({ adapter: neon({ apiKey: "test", fetch }) });
+
+    await expect(capsule.database.branch.delete({ project: "project-1", branchId: "br_test" })).rejects.toMatchObject({
+      code: "CAPSULE_OPERATION_PENDING",
+      state: "branch_still_visible",
+      resource: { nativeId: "br_test", scope: { project: "project-1" } }
+    });
   });
 
   test("resets a branch from a source branch", async () => {

@@ -5,6 +5,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Capsule, consentApprovals } from "@capsule-sdk/core";
+import { neon } from "@capsule-sdk/neon";
+import { cleanupPreviewEnvironment, createPreviewEnvironmentWithCleanup, createPreviewGraph } from "@capsule-sdk/preview";
 import { main } from "./index.js";
 
 interface CleanupFile {
@@ -60,6 +63,77 @@ async function rewrite(path: string, file: CleanupFile): Promise<void> {
 }
 
 describe("preview cleanup file (GAP-06 CLI half, COMP-01)", () => {
+  it("replays expired Neon branch cleanup in the approved project until removal is observed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2030-01-01T00:00:00Z"));
+    try {
+      const branch = { id: "br-owned", name: "preview", project_id: "project-owned", current_state: "ready", expires_at: "2030-01-01T00:01:00Z" };
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(Response.json({ branch }, { status: 201 }))
+        .mockResolvedValueOnce(Response.json({ branch }))
+        .mockResolvedValueOnce(Response.json({ branch, operations: [{ id: "op-failed", status: "failed" }] }))
+        .mockResolvedValueOnce(Response.json({ branch, operations: [{ id: "op-replay", status: "running" }] }))
+        .mockResolvedValueOnce(Response.json({ branch, operations: [{ id: "op-replay", status: "finished" }] }))
+        .mockResolvedValueOnce(Response.json({ message: "branch not found" }, { status: 404 }));
+      const capsule = new Capsule({ adapter: neon({ apiKey: "fixture", fetch, branchExpiration: "native" }), policy: { approvals: { required: true } } });
+      const { preview, resources, cleanupPlan } = await createPreviewGraph({
+        name: "preview",
+        databases: [{ capsule, spec: { project: "project-owned", name: "preview", ttlMs: 60_000, approval: { approved: true } } }]
+      });
+      vi.setSystemTime(new Date("2030-01-01T00:02:00Z"));
+      expect(fetch).toHaveBeenCalledTimes(2);
+
+      const denied = await cleanupPreviewEnvironment(preview, resources, {
+        cleanupPlan,
+        approval: (request) => ({
+          approved: true,
+          capabilities: [request.capabilityPath],
+          resources: [{ ...request.resource, project: "wrong-project" }]
+        })
+      });
+      expect(denied.status).toBe("partial");
+      expect(fetch).toHaveBeenCalledTimes(2);
+
+      const cleanup = () => cleanupPreviewEnvironment(preview, resources, { cleanupPlan, approval: consentApprovals(["br-owned"], { approver: "test" }) });
+      const failed = await cleanup();
+      expect(failed.status).toBe("partial");
+      expect(failed.failed[0]?.error).toMatchObject({ message: "Neon branch deletion failed." });
+      const requested = await cleanup();
+      expect(requested.status).toBe("partial");
+      expect(requested.dispositions[0]?.disposition).toBe("partial");
+      expect(requested.failed[0]?.error).toMatchObject({ code: "CAPSULE_OPERATION_PENDING" });
+      const removed = await cleanup();
+      expect(removed.status).toBe("cleaned");
+      expect(removed.cleaned[0]?.id).toBe("br-owned");
+      expect(removed.cleaned[0]?.receipt).toBeUndefined();
+      const path = "/api/v2/projects/project-owned/branches/br-owned";
+      expect(fetch.mock.calls.slice(2).map(([url, init]) => [init?.method, new URL(String(url)).pathname])).toEqual([
+        ["DELETE", path],
+        ["DELETE", path],
+        ["DELETE", path],
+        ["GET", path]
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not turn an unverified Neon create response into a preview cleanup action", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(Response.json({ branch: { id: "br-other", name: "preview", project_id: "foreign" } }, { status: 201 }));
+    const capsule = new Capsule({ adapter: neon({ apiKey: "fixture", fetch, branchExpiration: "native" }) });
+
+    await expect(
+      createPreviewEnvironmentWithCleanup({
+        name: "preview",
+        databases: [{ capsule, spec: { project: "project-owned", name: "preview", ttlMs: 60_000 } }]
+      })
+    ).rejects.toMatchObject({ resources: [], cleanupPlan: { actions: [] } });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("attaches each resource's own action when native ids collide across projects, and records the ref", async () => {
     const { file } = await createCleanupFile();
 
@@ -217,7 +291,11 @@ describe("preview create failing part-way (GAP-06 CLI half)", () => {
 
     await withNeon(200, async (calls) => {
       await main(["preview", "destroy", "--cleanup-file", cleanupFile, "--json", "--yes"]);
-      expect(calls).toEqual([{ method: "DELETE", url: "https://console.neon.tech/api/v2/projects/p1/branches/br-leak-1" }]);
+      const url = "https://console.neon.tech/api/v2/projects/p1/branches/br-leak-1";
+      expect(calls).toEqual([
+        { method: "DELETE", url },
+        { method: "GET", url }
+      ]);
     });
     const report = JSON.parse(logs.at(-1) ?? "{}") as { status: string; summary: { cleaned: number; leaked: number } };
     expect(report.status).toBe("cleaned");
