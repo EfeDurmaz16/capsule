@@ -585,8 +585,8 @@ const credentialRequirements: CredentialRequirement[] = [
   { provider: "vercel", requiredAll: ["VERCEL_TOKEN"], notes: ["VERCEL_TEAM_ID or slug-style scoping is optional."] },
   {
     provider: "cloud-run",
-    requiredAny: ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_APPLICATION_CREDENTIALS_JSON", "GOOGLE_OAUTH_ACCESS_TOKEN"],
-    notes: ["Cloud Run uses Google ADC; an already-authenticated gcloud environment can also satisfy credentials at runtime."]
+    requiredAny: ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_OAUTH_ACCESS_TOKEN"],
+    notes: ["Cloud Run can also use Application Default Credentials from gcloud auth application-default login or an attached service account."]
   },
   {
     provider: "kubernetes",
