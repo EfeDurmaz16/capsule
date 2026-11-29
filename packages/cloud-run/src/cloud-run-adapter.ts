@@ -171,7 +171,7 @@ function rejectCommandHealthcheck(spec: { healthcheck?: { command?: string[] | s
   }
 }
 
-function serviceBody(spec: DeployServiceSpec) {
+export function serviceBody(spec: DeployServiceSpec) {
   if (!spec.image) {
     throw new AdapterExecutionError("Cloud Run service.deploy requires spec.image. Source deploy is not implemented.");
   }
