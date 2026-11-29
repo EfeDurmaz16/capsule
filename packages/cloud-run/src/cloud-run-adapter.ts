@@ -379,6 +379,24 @@ function loggingValue(value: string): string {
   return JSON.stringify(value);
 }
 
+// Cloud Run service templates can contain inline environment values even on read-only status calls.
+function serviceMetadataWithoutInlineEnv(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(serviceMetadataWithoutInlineEnv);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => {
+      if (key !== "env" || !Array.isArray(child)) return [key, serviceMetadataWithoutInlineEnv(child)];
+      return [
+        key,
+        child.map((entry: unknown) => {
+          if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+          return Object.fromEntries(Object.entries(entry).filter(([field]) => field !== "value"));
+        })
+      ];
+    })
+  );
+}
+
 function cloudRunReceiptMetadata(client: CloudRunClient, metadata: Record<string, unknown> = {}, apiVersion = providerApiVersion): Record<string, unknown> {
   return {
     ...providerRuntimeMetadata({
@@ -621,7 +639,15 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
               metadata: cloudRunReceiptMetadata(client, { operation: operation.name, labels: spec.labels })
             })
           : undefined;
-        return { id: spec.name, provider, name: spec.name, status, url, receipt, metadata: { operation, service } };
+        return {
+          id: spec.name,
+          provider,
+          name: spec.name,
+          status,
+          url,
+          receipt,
+          metadata: { operation: serviceMetadataWithoutInlineEnv(operation), service: serviceMetadataWithoutInlineEnv(service) }
+        };
       },
       status: async (spec: ServiceStatusSpec, context: AdapterContext): Promise<ServiceStatusResult> => {
         const startedAt = new Date();
@@ -641,10 +667,10 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
                 notes: ["Cloud Run service status is read from the Admin API service resource."]
               },
               resource: { id: spec.id, name: service.name, status, url },
-              metadata: cloudRunReceiptMetadata(client, { service })
+              metadata: cloudRunReceiptMetadata(client, { service: serviceMetadataWithoutInlineEnv(service) })
             })
           : undefined;
-        return { id: spec.id, provider, name: service.name, status, url, receipt, metadata: { service } };
+        return { id: spec.id, provider, name: service.name, status, url, receipt, metadata: { service: serviceMetadataWithoutInlineEnv(service) } };
       },
       update: async (spec: UpdateServiceSpec, context: AdapterContext): Promise<ServiceDeployment> => {
         const startedAt = new Date();
@@ -676,10 +702,23 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
                 ]
               },
               resource: { id: spec.id, name, status, url },
-              metadata: cloudRunReceiptMetadata(client, { operation: operation.name, operationResource: operation, updateMask, revision })
+              metadata: cloudRunReceiptMetadata(client, {
+                operation: operation.name,
+                operationResource: serviceMetadataWithoutInlineEnv(operation),
+                updateMask,
+                revision
+              })
             })
           : undefined;
-        return { id: spec.id, provider, name, status, url, receipt, metadata: { operation, service, updateMask, revision } };
+        return {
+          id: spec.id,
+          provider,
+          name,
+          status,
+          url,
+          receipt,
+          metadata: { operation: serviceMetadataWithoutInlineEnv(operation), service: serviceMetadataWithoutInlineEnv(service), updateMask, revision }
+        };
       },
       rollback: async (spec: RollbackServiceSpec, context: AdapterContext): Promise<ServiceDeployment> => {
         const startedAt = new Date();
@@ -718,10 +757,18 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
                 notes: ["Cloud Run service rollback is native traffic migration to an existing revision."]
               },
               resource: { id: spec.id, name, status, url },
-              metadata: cloudRunReceiptMetadata(client, { operation: operation.name, operationResource: operation, revision })
+              metadata: cloudRunReceiptMetadata(client, { operation: operation.name, operationResource: serviceMetadataWithoutInlineEnv(operation), revision })
             })
           : undefined;
-        return { id: spec.id, provider, name, status, url, receipt, metadata: { operation, service: updated, revision } };
+        return {
+          id: spec.id,
+          provider,
+          name,
+          status,
+          url,
+          receipt,
+          metadata: { operation: serviceMetadataWithoutInlineEnv(operation), service: serviceMetadataWithoutInlineEnv(updated), revision }
+        };
       },
       delete: async (spec: DeleteServiceSpec, context: AdapterContext): Promise<DeletedService> => {
         const startedAt = new Date();
@@ -760,7 +807,7 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
                 ]
               },
               resource: { id: spec.id, name, status: "deleted" },
-              metadata: cloudRunReceiptMetadata(client, { operation: waited?.name, operationResource: waited })
+              metadata: cloudRunReceiptMetadata(client, { operation: waited?.name, operationResource: serviceMetadataWithoutInlineEnv(waited) })
             })
           : undefined;
         return { id: spec.id, provider, name, status: "deleted", receipt };

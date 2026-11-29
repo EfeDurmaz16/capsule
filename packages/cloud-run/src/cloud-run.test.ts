@@ -260,12 +260,27 @@ describe("cloud-run adapter", () => {
   });
 
   it("deploys a Cloud Run service and returns URL", async () => {
+    const service = {
+      name: "svc",
+      uri: "https://svc.example",
+      template: {
+        containers: [
+          {
+            image: "api",
+            env: [
+              { name: "INLINE", value: "test-inline-sentinel" },
+              { name: "REFERENCE", valueSource: { secretKeyRef: { secret: "example", version: "1" } } }
+            ]
+          }
+        ]
+      }
+    };
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const fetchMock = (async (url: string | URL | Request, init?: RequestInit) => {
       calls.push({ url: String(url), init: init ?? {} });
       if (String(url).endsWith(":wait")) return response({ name: "operations/svc", done: true, response: { uri: "https://svc.example" } });
-      if (init?.method === "GET") return response({ name: "svc", uri: "https://svc.example" });
-      return response({ name: "operations/svc", done: true });
+      if (init?.method === "GET") return response(service);
+      return response({ name: "operations/svc", done: true, response: service });
     }) as typeof fetch;
     const capsule = new Capsule({
       adapter: cloudRun({ projectId: "proj", location: "europe-west1", accessToken: "token", fetch: fetchMock }),
@@ -281,6 +296,12 @@ describe("cloud-run adapter", () => {
 
     expect(deployment.status).toBe("ready");
     expect(deployment.url).toBe("https://svc.example");
+    const status = await capsule.service.status({ id: "api" });
+    expect(JSON.stringify([deployment, status])).not.toContain("test-inline-sentinel");
+    expect(deployment.metadata?.service).toMatchObject({
+      template: { containers: [{ image: "api", env: [{ name: "INLINE" }, service.template.containers[0].env[1]] }] }
+    });
+    expect(deployment.metadata?.operation).toMatchObject({ name: "operations/svc", done: true });
     expect(deployment.receipt?.type).toBe("service.deploy");
     expect(calls[0]?.url).toContain("/projects/proj/locations/europe-west1/services?serviceId=api");
     expect(JSON.parse(String(calls[0]?.init.body))).toMatchObject({
