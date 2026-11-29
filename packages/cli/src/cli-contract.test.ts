@@ -97,6 +97,10 @@ describe.skipIf(process.platform === "win32")("capsule CLI contract", () => {
     expect(discovery.status).toBe(0);
     expect(JSON.parse(discovery.stdout).targets).toContainEqual({ target: "gcp.gce", adapter: "gce", sdkPackage: "@capsule-sdk/gce", cli: false });
 
+    const dir = mkdtempSync(join(root, "unconfigured-discovery-"));
+    writeFileSync(join(dir, "capsule.config.json"), '{"adapter":', "utf8");
+    expect(capsule(["adapter", "namespaces", "--json"], {}, dir)).toEqual(discovery);
+
     const execution = capsule(["run", "--adapter", "gcp.gce", "--", "node", "job.js"]);
     expect(execution).toMatchObject({ status: 2, stdout: "", dockerCalls: [] });
     expect(execution.stderr).toContain('Adapter "gcp.gce" is SDK-only. Use @capsule-sdk/gce.');

@@ -2934,6 +2934,17 @@ export async function main(argv: string[]): Promise<void> {
     console.log(helpText(topic === "help" ? undefined : topic));
     return;
   }
+  if (line.command === "adapter" && line.rest[0] === "namespaces") {
+    printReport(
+      line,
+      { targets: cloudAdapterTargets },
+      formatTable(
+        ["Target", "CLI name", "SDK package"],
+        cloudAdapterTargets.map(({ target, adapter, sdkPackage, cli }) => [target, cli ? adapter : "SDK only", sdkPackage])
+      )
+    );
+    return;
+  }
   // Only a doctor run reports a broken capsule.config.json instead of failing on it.
   let configError: CliError | undefined;
   const config = await readCapsuleConfigFile().catch((error: unknown) => {
@@ -3111,17 +3122,6 @@ export async function main(argv: string[]): Promise<void> {
     }
     case "adapter": {
       const action = parsed.rest[0];
-      if (action === "namespaces") {
-        printReport(
-          parsed,
-          { targets: cloudAdapterTargets },
-          formatTable(
-            ["Target", "CLI name", "SDK package"],
-            cloudAdapterTargets.map(({ target, adapter, sdkPackage, cli }) => [target, cli ? adapter : "SDK only", sdkPackage])
-          )
-        );
-        return;
-      }
       if (action !== "scaffold") {
         throw usageError("Unknown adapter command. Use namespaces or scaffold.", "unknown_command");
       }
