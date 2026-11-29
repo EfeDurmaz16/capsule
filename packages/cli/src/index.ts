@@ -1482,7 +1482,7 @@ const previewAdapterOptionKeys = new Set<keyof ParsedArgs>([
 ]);
 
 function parsedArgsFromPreviewAdapterConfig(adapter: string, options: Record<string, unknown> | undefined): ParsedArgs {
-  const parsed: ParsedArgs = { adapter, adapterSource: "preview", rest: [] };
+  const parsed: ParsedArgs = { adapter: canonicalAdapterName(adapter), adapterSource: "preview", rest: [] };
   for (const [key, value] of Object.entries(options ?? {})) {
     if (!previewAdapterOptionKeys.has(key as keyof ParsedArgs)) {
       throw invalidConfig(`Unsupported preview adapter option "${key}" for ${adapter}.`);
@@ -2754,7 +2754,7 @@ export function applyCapsuleConfig(parsed: ParsedArgs, config: CapsuleConfigFile
   assertCapsuleConfigShape(config);
   const resolved: ParsedArgs = { ...parsed };
   if (resolved.adapter === undefined && typeof config.adapter === "string") {
-    resolved.adapter = config.adapter;
+    resolved.adapter = canonicalAdapterName(config.adapter);
     resolved.adapterSource = "config";
   }
   if (resolved.policyFile === undefined && typeof config.policyFile === "string") {
@@ -2820,15 +2820,14 @@ function resolveExecutionAdapterName(parsed: ParsedArgs): string {
   if (parsed.adapter === undefined) {
     return defaultExecutionAdapter;
   }
-  const adapter = canonicalAdapterName(parsed.adapter);
-  if (!executionAdapterNames().includes(adapter)) {
+  if (!executionAdapterNames().includes(parsed.adapter)) {
     const shown = parsed.adapter.length > 64 ? `${parsed.adapter.slice(0, 64)}...` : parsed.adapter;
     throw usageError(
       `Unknown adapter ${JSON.stringify(shown)} (from ${adapterSelectionSourceLabels[parsed.adapterSource ?? "flag"]}). Valid adapters: ${completionAdapters.join(", ")}.`,
       "unknown_adapter"
     );
   }
-  return adapter;
+  return parsed.adapter;
 }
 
 async function createAdapter(parsed: ParsedArgs): Promise<CapsuleAdapter> {
@@ -3007,7 +3006,6 @@ export async function main(argv: string[]): Promise<void> {
     if (sdkTarget) {
       throw usageError(`Adapter "${sdkTarget.target}" is SDK-only. Use ${sdkTarget.sdkPackage}.`, "unknown_adapter");
     }
-    parsed.adapter = canonicalAdapterName(parsed.adapter);
   }
   const command = ["capsule", ...argv];
 

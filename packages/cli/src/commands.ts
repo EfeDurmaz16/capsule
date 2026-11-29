@@ -1,7 +1,7 @@
 // One table drives parsing, help and shell completion. Every command lists the options it reads; any
 // other option, an unknown command or action, or an extra argument is a usage error before any work.
 import { parseArgs } from "node:util";
-import { serviceDeployProfile, serviceDeployProfileAdapters } from "./adapters.js";
+import { canonicalAdapterName, serviceDeployProfile, serviceDeployProfileAdapters } from "./adapters.js";
 import { usageError } from "./contract.js";
 
 type Kind = "string" | "array" | "boolean" | "number";
@@ -493,6 +493,8 @@ export function parseCommandLine(argv: string[]): ParsedLine {
     const where = command.passthrough ? " Put the command to run after --." : "";
     throw usageError(`Unexpected argument "${extra}" for capsule ${path.join(" ")}.${where}`, "invalid_arguments", { hint: helpHint(path) });
   }
+  // Resolve explicit names before any provider-specific argument checks or discovery.
+  if (typeof target.adapter === "string") target.adapter = canonicalAdapterName(target.adapter);
   const action = path[1];
   if (parsed.command === "service" && action === "schema") {
     const unsupported = seen.find((name) => name !== "adapter" && !globalOptionSpecs[name]);

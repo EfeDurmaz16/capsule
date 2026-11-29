@@ -60,6 +60,8 @@ globalThis.fetch = (input, init) => {
     await writeFile(join(dir, "capsule.config.json"), "{invalid");
     const cloudRun = await invoke(["service", "schema", "--adapter", "cloud-run", "--json"]);
     const azure = await invoke(["service", "schema", "--adapter", "azure-container-apps", "--json"]);
+    const qualified = await invoke(["service", "schema", "--adapter", "gcp.cloud-run", "--json"]);
+    expect(qualified).toEqual(cloudRun);
     expect(cloudRun.stderr).toBe("");
     expect(JSON.parse(cloudRun.stdout)).toMatchObject({ type: "object", required: ["name", "image"], properties: { secretEnv: { type: "object" } } });
     expect(JSON.parse(azure.stdout)).toMatchObject({
@@ -72,6 +74,10 @@ globalThis.fetch = (input, init) => {
       stderr: expect.stringContaining("Supported adapters")
     });
     expect(requests).toEqual([]);
+    await expect(invoke(["service", "schema", "--adapter", "gcp.cloudrun", "--json"])).rejects.toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining("Supported adapters")
+    });
     await rm(join(dir, "capsule.config.json"));
 
     const image = "docker.io/library/nginx:1.28";
@@ -108,7 +114,24 @@ globalThis.fetch = (input, init) => {
     });
     expect(requests).toEqual([]);
 
-    expect(JSON.parse((await invoke(cloudArgs, { GOOGLE_OAUTH_ACCESS_TOKEN: "fixture-token" })).stdout)).toMatchObject({ status: "ready", name: "api" });
+    const qualifiedArgs = cloudArgs.map((value) => (value === "cloud-run" ? "gcp.cloud-run" : value));
+    const missingFileArgs = qualifiedArgs.map((value) => (value === "cloud-run.json" ? "missing.json" : value));
+    const cloudAuth = { GOOGLE_OAUTH_ACCESS_TOKEN: "fixture-token" };
+    await expect(invoke([...missingFileArgs, "--subscription-id", "unexpected"], cloudAuth)).rejects.toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining("--subscription-id is not used by cloud-run")
+    });
+    const unknownArgs = missingFileArgs.map((value) => (value === "gcp.cloud-run" ? "gcp.cloudrun" : value));
+    await expect(invoke(unknownArgs, cloudAuth)).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining("Supported adapters") });
+    expect(requests).toEqual([]);
+
+    const { receipt: canonicalReceipt, ...canonical } = JSON.parse((await invoke(cloudArgs, cloudAuth)).stdout);
+    const { receipt: qualifiedReceipt, ...qualifiedResult } = JSON.parse((await invoke(qualifiedArgs, cloudAuth)).stdout);
+    expect(canonical).toMatchObject({ status: "ready", name: "api", provider: "cloud-run" });
+    expect(qualifiedResult).toEqual(canonical);
+    expect(canonicalReceipt).toMatchObject({ adapter: "cloud-run" });
+    expect(qualifiedReceipt).toMatchObject({ adapter: "cloud-run" });
+    expect(requests.slice(2)).toEqual(requests.slice(0, 2));
     const azureArgs = ["service", "deploy", "--config-file", "azure.json", "--adapter", "azure-container-apps", "--json"];
     const azureAuth = {
       AZURE_ACCESS_TOKEN: "fixture-token",
@@ -129,9 +152,9 @@ globalThis.fetch = (input, init) => {
       stderr: expect.stringContaining("Select a deploy configuration adapter")
     });
     await rm(ambientConfig);
-    expect(requests).toHaveLength(2);
+    expect(requests).toHaveLength(4);
     expect(JSON.parse((await invoke(azureArgs, azureAuth)).stdout)).toMatchObject({ status: "ready", name: "api" });
-    expect(requests).toMatchObject([
+    expect([requests[0], requests[1], requests[4]]).toMatchObject([
       {
         method: "POST",
         path: "/v2/projects/demo/locations/us-central1/services?serviceId=api",

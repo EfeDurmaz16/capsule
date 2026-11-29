@@ -138,7 +138,7 @@ With no adapter from a flag or the config, Capsule uses `docker`. An unknown ada
 
 ## Deploy a service from JSON
 
-Cloud Run and Azure Container Apps publish a JSON Schema for their supported service deploy file. Schema discovery needs only the adapter name and works without provider credentials. Save the schema for editor completion or for a tool that produces configuration.
+Cloud Run and Azure Container Apps publish a JSON Schema for their supported service deploy file. Use either `cloud-run` or `gcp.cloud-run` to discover the Cloud Run schema and deploy the same file. Schema discovery needs only the adapter name and works without provider credentials. Save the schema for editor completion or for a tool that produces configuration.
 
 ```sh
 capsule service schema --adapter cloud-run --json > cloud-run.schema.json
