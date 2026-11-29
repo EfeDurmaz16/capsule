@@ -24,6 +24,8 @@ export interface NeonAdapterOptions extends NeonClientOptions {
   roleName?: string;
   pooled?: boolean;
   createEndpoint?: boolean;
+  /** When a create spec supplies ttlMs, require Neon to schedule automatic deletion. */
+  branchExpiration?: "native";
 }
 
 interface NeonOperation {
@@ -36,9 +38,11 @@ interface NeonBranchResponse {
   branch: {
     id: string;
     name: string;
+    project_id?: string;
     parent_id?: string;
     current_state?: string;
     pending_state?: string;
+    expires_at?: string | null;
   };
   endpoints?: Array<{ id: string; host?: string; type?: string }>;
   operations?: NeonOperation[];
@@ -118,11 +122,23 @@ export const neonCapabilities: CapabilityMap = {
   }
 };
 
-function createBranchBody(spec: CreateDatabaseBranchSpec, options: NeonAdapterOptions) {
+function expirationTimestamp(ttlMs: number | undefined, now: Date): string | undefined {
+  if (ttlMs === undefined) return undefined;
+  const maxTtlMs = 30 * 24 * 60 * 60 * 1000;
+  if (!Number.isSafeInteger(ttlMs) || ttlMs < 1000 || ttlMs > maxTtlMs) {
+    throw new AdapterExecutionError("Neon native branch expiration requires ttlMs between 1000 and 2592000000 milliseconds.");
+  }
+  // Neon accepts second-level precision. Rounding down keeps the schedule within the requested TTL.
+  const expiresAt = new Date(Math.floor((now.getTime() + ttlMs) / 1000) * 1000);
+  return expiresAt.toISOString().replace(".000Z", "Z");
+}
+
+function createBranchBody(spec: CreateDatabaseBranchSpec, options: NeonAdapterOptions, expiresAt?: string) {
   return {
     branch: {
       name: spec.name,
-      ...(spec.parent ? { parent_id: spec.parent } : {})
+      ...(spec.parent ? { parent_id: spec.parent } : {}),
+      ...(expiresAt === undefined ? {} : { expires_at: expiresAt })
     },
     ...(options.createEndpoint === false
       ? {}
@@ -175,11 +191,17 @@ async function getConnectionString(client: NeonClient, project: string, branchId
 }
 
 /**
- * Deletes a branch created by this call after a later step failed (EDGE-06b). A successful or already
- * absent delete lets the caller rethrow the primary error unchanged. A failed or unresolved delete throws
+ * Requests deletion of a branch created by this call after a later step failed (EDGE-06b). An accepted
+ * request or already absent branch lets the caller rethrow the primary error unchanged. A failed or unresolved delete throws
  * a structured error that keeps the primary error, the created branch locator and the cleanup outcome.
  */
-async function cleanupCreatedBranch(client: NeonClient, project: string, branchId: string, primaryError: unknown): Promise<void> {
+async function cleanupCreatedBranch(
+  client: NeonClient,
+  project: string,
+  branchId: string,
+  primaryError: unknown,
+  failure: "connection URI retrieval failed" | "expiration verification failed"
+): Promise<"accepted" | "absent"> {
   const branch = resourceLocator({ provider, kind: "branch", nativeId: branchId, scope: { project } });
   try {
     await client.request<unknown>({
@@ -187,9 +209,9 @@ async function cleanupCreatedBranch(client: NeonClient, project: string, branchI
       path: `/projects/${encodeURIComponent(project)}/branches/${encodeURIComponent(branchId)}`,
       query: { hard_delete: true }
     });
-    return;
+    return "accepted";
   } catch (cleanupError) {
-    if (providerErrorStatus(cleanupError) === 404) return;
+    if (providerErrorStatus(cleanupError) === 404) return "absent";
     const unresolved = cleanupError instanceof UnknownOutcomeError;
     const effects: PartialEffects = {
       operation: "database.branchCreate",
@@ -198,7 +220,7 @@ async function cleanupCreatedBranch(client: NeonClient, project: string, branchI
       primaryError,
       cleanup: { status: unresolved ? "unknown" : "failed", resources: [branch], residual: [branch], error: cleanupError }
     };
-    const detail = `Neon branch ${branchId} in project ${project} was created, connection URI retrieval failed, and deleting the branch ${
+    const detail = `Neon branch ${branchId} in project ${project} was created, ${failure}, and deleting the branch ${
       unresolved ? "did not confirm" : "failed"
     }; the branch may still exist.`;
     if (unresolved) throw new PartialEffectsError(detail, effects);
@@ -218,16 +240,66 @@ export function neon(options: NeonAdapterOptions = {}): CapsuleAdapter {
         create: async (spec: CreateDatabaseBranchSpec, context: AdapterContext): Promise<DatabaseBranch> => {
           const client = getClient();
           const startedAt = new Date();
+          const requestedExpiration = options.branchExpiration === "native" ? expirationTimestamp(spec.ttlMs, startedAt) : undefined;
+          const branchesPath = `/projects/${encodeURIComponent(spec.project)}/branches`;
           const response = await client.request<NeonBranchResponse>({
             method: "POST",
-            path: `/projects/${encodeURIComponent(spec.project)}/branches`,
-            body: createBranchBody(spec, options)
+            path: branchesPath,
+            body: createBranchBody(spec, options, requestedExpiration)
           });
+          if (requestedExpiration !== undefined) {
+            const created = response?.branch;
+            const hasBranchId = typeof created?.id === "string" && /^[A-Za-z0-9_-]+$/.test(created.id);
+            if (!hasBranchId || created.name !== spec.name || (created.project_id !== undefined && created.project_id !== spec.project)) {
+              const resources = hasBranchId ? [resourceLocator({ provider, kind: "branch", nativeId: created.id, scope: { project: spec.project } })] : [];
+              throw new PartialEffectsError("Neon returned an unverified branch identity after creation; automatic cleanup was not attempted.", {
+                operation: "database.branchCreate",
+                outcome: "unknown",
+                resources,
+                cleanup: { status: "not-attempted", residual: resources }
+              });
+            }
+            try {
+              const observation = await client.request<NeonBranchResponse>({
+                path: `${branchesPath}/${encodeURIComponent(created.id)}`
+              });
+              const observed = observation?.branch?.expires_at;
+              if (
+                observation?.branch?.id !== created.id ||
+                (observation.branch.project_id !== undefined && observation.branch.project_id !== spec.project) ||
+                typeof observed !== "string" ||
+                !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.0+)?(?:Z|[+-]\d{2}:\d{2})$/.test(observed) ||
+                Date.parse(observed) !== Date.parse(requestedExpiration)
+              ) {
+                throw new AdapterExecutionError("Neon did not confirm the requested branch expiration.", {
+                  project: spec.project,
+                  branchId: created.id,
+                  expiresAt: requestedExpiration
+                });
+              }
+            } catch (error) {
+              const cleanup = await cleanupCreatedBranch(client, spec.project, created.id, error, "expiration verification failed");
+              if (cleanup === "accepted") {
+                const branch = resourceLocator({ provider, kind: "branch", nativeId: created.id, scope: { project: spec.project } });
+                throw new PartialEffectsError(
+                  "Neon did not confirm the requested branch expiration. Cleanup was requested; branch removal has not been observed.",
+                  {
+                    operation: "database.branchCreate",
+                    outcome: "failed",
+                    resources: [branch],
+                    primaryError: error,
+                    cleanup: { status: "pending", resources: [branch], residual: [branch] }
+                  }
+                );
+              }
+              throw error;
+            }
+          }
           let connectionString: string | undefined;
           try {
             connectionString = await getConnectionString(client, spec.project, response.branch.id, options);
           } catch (error) {
-            await cleanupCreatedBranch(client, spec.project, response.branch.id, error);
+            await cleanupCreatedBranch(client, spec.project, response.branch.id, error, "connection URI retrieval failed");
             throw error;
           }
           const progress = branchProgress(response);
@@ -245,7 +317,8 @@ export function neon(options: NeonAdapterOptions = {}): CapsuleAdapter {
                     connectionString
                       ? "Connection URI retrieved from Neon API."
                       : "Connection URI not requested; configure databaseName and roleName to retrieve it.",
-                    ...(status === "creating" ? ["Neon is still running branch operations; the branch is creating, not ready."] : [])
+                    ...(status === "creating" ? ["Neon is still running branch operations; the branch is creating, not ready."] : []),
+                    ...(requestedExpiration === undefined ? [] : ["Neon confirmed the expiration schedule. Branch removal has not been observed."])
                   ]
                 },
                 resource: {
@@ -258,6 +331,7 @@ export function neon(options: NeonAdapterOptions = {}): CapsuleAdapter {
                   parent: response.branch.parent_id,
                   endpointIds: response.endpoints?.map((endpoint) => endpoint.id),
                   ttlMs: spec.ttlMs,
+                  ...(requestedExpiration === undefined ? {} : { expiresAt: requestedExpiration }),
                   labels: spec.labels
                 })
               })
@@ -270,6 +344,7 @@ export function neon(options: NeonAdapterOptions = {}): CapsuleAdapter {
             parent: response.branch.parent_id,
             connectionString,
             status,
+            ...(requestedExpiration === undefined ? {} : { expiresAt: requestedExpiration }),
             receipt
           };
         },
