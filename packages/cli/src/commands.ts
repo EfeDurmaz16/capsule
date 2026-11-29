@@ -511,6 +511,14 @@ export function parseCommandLine(argv: string[]): ParsedLine {
     const allowed = ["adapter", "config-file", "policy-file", "receipt-file", ...profile.targetOptions];
     const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
     if (unsupported) throw usageError(`--${unsupported} is not used by ${String(target.adapter)} with --config-file.`);
+    if (profile.requiredTargetOptions) {
+      const missing = profile.requiredTargetOptions.find((name) => {
+        const value = target[optionSpecs[name]!.field];
+        if (Array.isArray(value)) return value.length === 0 || value.some((item: unknown) => typeof item !== "string" || !item.trim());
+        return typeof value !== "string" || !value.trim();
+      });
+      if (missing) throw usageError(`--${missing} is required by ${String(target.adapter)} with --config-file.`, "missing_value");
+    }
   }
   const takesCommand = command.passthrough && (action === undefined || action === "run");
   if (parsed.passthrough.length > 0 && !takesCommand) {

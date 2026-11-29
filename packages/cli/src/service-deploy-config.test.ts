@@ -69,7 +69,7 @@ globalThis.fetch = (input, init) => {
       required: ["name", "image"],
       properties: { ingress: { required: ["port", "visibility"] } }
     });
-    await expect(invoke(["service", "schema", "--adapter", "ecs", "--json"])).rejects.toMatchObject({
+    await expect(invoke(["service", "schema", "--adapter", "kubernetes", "--json"])).rejects.toMatchObject({
       code: 2,
       stderr: expect.stringContaining("Supported adapters")
     });

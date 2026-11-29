@@ -664,6 +664,9 @@ Exports:
 - `ecs` (function)
 - `ECSAdapterOptions` (interface)
 - `ecsCapabilities` (const)
+- `ECSServiceDeployConfig` (interface)
+- `ecsServiceDeployConfigSchema` (const)
+- `parseECSServiceDeployConfig` (function)
 
 ## @capsule-sdk/fly
 
