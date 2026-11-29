@@ -93,8 +93,14 @@ test("checks expiration at dispatch after a successful mint", async () => {
 });
 
 test.each([
-  { result: () => Response.json({ error: { message: "leased-sentinel" } }, { status: 403 }), status: "rejected" },
-  { result: () => Response.json({ error: { message: "leased-sentinel" } }, { status: 503 }), status: "unknown" },
+  ...[400, 401, 403, 404, 409, 412].map((code) => ({
+    result: () => Response.json({ error: { message: "leased-sentinel" } }, { status: code }),
+    status: "rejected"
+  })),
+  ...[429, 503].map((code) => ({
+    result: () => Response.json({ error: { message: "leased-sentinel" } }, { status: code }),
+    status: "unknown"
+  })),
   {
     result: () => {
       throw new Error("leased-sentinel");

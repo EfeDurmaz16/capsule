@@ -7,10 +7,10 @@ const scope = "https://www.googleapis.com/auth/cloud-platform";
 const iamOrigin = "https://iamcredentials.googleapis.com";
 const runBase = "https://run.googleapis.com/v2";
 const tokenLifetimeSeconds = 600;
-const brokerAuth = new GoogleAuth({ scopes: [scope] });
 const numericId = /^[1-9][0-9]*$/;
 const locationId = /^[a-z][a-z0-9-]*[0-9]$/;
 const serviceId = /^[a-z](?:[a-z0-9-]{0,47}[a-z0-9])?$/;
+const deterministicRejections = new Set([400, 401, 403, 404, 409, 412]);
 const digestImage = /^[a-z0-9.-]+(?::[0-9]+)?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/;
 
 interface AuthenticatedPrincipal {
@@ -44,7 +44,7 @@ interface CustomerDeployDependencies {
 type CustomerDeployResult = { status: "accepted" | "completed" | "failed" | "rejected" | "unknown" };
 
 async function brokerAuthorization(): Promise<string | null> {
-  const client = await brokerAuth.getClient();
+  const client = await new GoogleAuth({ scopes: [scope] }).getClient();
   return (await client.getRequestHeaders()).get("authorization");
 }
 
@@ -60,8 +60,9 @@ function withDeadline<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
 async function mintLease(grant: CustomerDeployGrant, deps: CustomerDeployDependencies, now: () => number) {
   const signal = AbortSignal.timeout(deps.timeoutMs ?? 10_000);
   const authorization = await withDeadline((deps.getBrokerAuthorization ?? brokerAuthorization)(), signal);
-  if (!authorization?.startsWith("Bearer ") || now() >= grant.expiresAtMs || signal.aborted) return;
   const startedAt = now();
+  if (!authorization?.startsWith("Bearer ") || startedAt >= grant.expiresAtMs || signal.aborted) return;
+  // The provider lease can outlive the application grant. The write fence enforces both expiries.
   const response = await (deps.fetch ?? fetch)(`${iamOrigin}/v1/projects/-/serviceAccounts/${grant.serviceAccountUniqueId}:generateAccessToken`, {
     method: "POST",
     headers: { authorization, "content-type": "application/json" },
@@ -158,10 +159,11 @@ export async function deployCustomerCloudRun(
     )
       return { status: "unknown" };
     if (operation.done === true) return { status: operation.error ? "failed" : "completed" };
+    // A follow-up observer needs its own read-only authority for this bound resource or operation.
     return { status: "accepted" };
   } catch {
     // Keep the provider's response, token and error causes on the server side of the boundary.
-    const denied = responseStatus === 401 || responseStatus === 403 || responseStatus === 409;
+    const denied = responseStatus !== undefined && deterministicRejections.has(responseStatus);
     return { status: dispatched && !denied ? "unknown" : "rejected" };
   }
 }
