@@ -135,22 +135,51 @@ function tagsWithOperationTag(
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
-function serviceBody(spec: DeployServiceSpec, options: AzureContainerAppsAdapterOptions, environment = process.env) {
+function serviceIngress(ports: NonNullable<DeployServiceSpec["ports"]>, apiVersion: string) {
+  const [primary, ...extras] = ports;
+  const privateExtras = extras.filter((port) => port.public === false);
+  if (privateExtras.length > 0) {
+    // ARM first added IngressPortMapping in 2023-05-02-preview.
+    if (apiVersion < "2023-05-02-preview") {
+      throw new AdapterExecutionError("Private secondary Azure ingress ports require ARM API version 2023-05-02-preview or newer.");
+    }
+    if (
+      !primary?.port ||
+      privateExtras.length > 5 ||
+      privateExtras.some(({ port, protocol }) => protocol !== "tcp" || !Number.isInteger(port) || port < 1 || port > 65535 || port === 36985)
+    ) {
+      throw new AdapterExecutionError("Azure ingress requires a primary port and supports up to five valid private secondary TCP ports.");
+    }
+    if (privateExtras.some(({ port }) => ports.filter((entry) => entry.port === port).length > 1)) {
+      throw new AdapterExecutionError("Azure ingress cannot map a private secondary port with a duplicate target.");
+    }
+  }
+  if (!primary?.port) return undefined;
+  return {
+    external: primary.public ?? true,
+    targetPort: primary.port,
+    transport: primary.protocol === "tcp" ? "tcp" : "http",
+    ...(privateExtras.length > 0
+      ? {
+          additionalPortMappings: privateExtras.map(({ port }) => ({ external: false, targetPort: port }))
+        }
+      : {})
+  };
+}
+
+function serviceBody(spec: DeployServiceSpec, options: AzureContainerAppsAdapterOptions, apiVersion: string, environment: NodeJS.ProcessEnv) {
   const image = required("service image", spec.image);
   // The Container App template written below has no probes, so any healthcheck would be dropped.
   if (spec.healthcheck !== undefined) {
     throw new AdapterExecutionError("Azure Container Apps service.deploy does not implement healthcheck yet; omit spec.healthcheck.");
   }
-  const port = spec.ports?.[0]?.port;
   return {
     location: required("location", options.location ?? environment.AZURE_LOCATION),
     properties: {
       environmentId: required("environmentId", options.environmentId ?? environment.AZURE_CONTAINERAPPS_ENVIRONMENT_ID),
       workloadProfileName: options.workloadProfileName,
       configuration: {
-        ingress: port
-          ? { external: spec.ports?.[0]?.public ?? true, targetPort: port, transport: spec.ports?.[0]?.protocol === "tcp" ? "tcp" : "http" }
-          : undefined
+        ingress: serviceIngress(spec.ports ?? [], apiVersion)
       },
       template: {
         containers: [
@@ -177,11 +206,11 @@ function prepareServiceDeployRequest(
   return {
     method: "PUT" as const,
     path: azureContainerAppsResourcePath(target, "containerApps", spec.name),
-    body: serviceBody(spec, options, environment)
+    body: serviceBody(spec, options, target.apiVersion, environment)
   };
 }
 
-/** Internal request projection for configuration design. Account and resource fields are identifiers. */
+/** @internal Request projection for configuration design. Account and resource fields are identifiers. */
 export function inspectServiceDeployRequest(spec: DeployServiceSpec, options: AzureContainerAppsAdapterOptions, environment = process.env) {
   const target = resolveAzureContainerAppsTarget(options, environment);
   const request = prepareServiceDeployRequest(spec, options, target, environment);
@@ -210,11 +239,12 @@ export function inspectServiceDeployRequest(spec: DeployServiceSpec, options: Az
       ingress: ingress && {
         targetPort: "operation",
         external: spec.ports?.[0]?.public != null ? "operation" : "default",
-        transport: spec.ports?.[0]?.protocol != null ? "operation" : "default"
+        transport: spec.ports?.[0]?.protocol != null ? "operation" : "default",
+        ...(ingress.additionalPortMappings ? { additionalPortMappings: "operation" } : {})
       }
     },
     ignored: {
-      extraPorts: Math.max((spec.ports?.length ?? 0) - 1, 0),
+      extraPorts: Math.max((spec.ports?.length ?? 0) - 1, 0) - (ingress?.additionalPortMappings?.length ?? 0),
       source: spec.source !== undefined,
       providerOptions: Object.keys(spec.providerOptions ?? {}).length
     }

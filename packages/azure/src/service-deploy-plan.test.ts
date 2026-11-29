@@ -15,13 +15,22 @@ const environment = {
   AZURE_ACCESS_TOKEN: "fake-token-sentinel"
 };
 
-const cases: Array<{ ports: DeployServiceSpec["ports"]; ingress: unknown }> = [
-  { ports: [{ port: 8080 }, { port: 9090, public: false }], ingress: { external: true, targetPort: 8080, transport: "http" } },
+const cases: Array<{ ports: DeployServiceSpec["ports"]; ingress: unknown; ignoredExtraPorts?: number }> = [
+  {
+    ports: [{ port: 8080 }, { port: 9090, public: false, protocol: "tcp" }, { port: 9091 }],
+    ingress: { external: true, targetPort: 8080, transport: "http", additionalPortMappings: [{ external: false, targetPort: 9090 }] },
+    ignoredExtraPorts: 1
+  },
+  {
+    ports: [{ port: 8080 }, { port: 9090, public: true, protocol: "tcp" }],
+    ingress: { external: true, targetPort: 8080, transport: "http" },
+    ignoredExtraPorts: 1
+  },
   { ports: [{ port: 6379, public: false, protocol: "tcp" }], ingress: { external: false, targetPort: 6379, transport: "tcp" } },
   { ports: undefined, ingress: undefined }
 ];
 
-test.each(cases)("matches the serialized ARM deploy request for $ports", async ({ ports, ingress }) => {
+test.each(cases)("matches the serialized ARM deploy request for $ports", async ({ ports, ingress, ignoredExtraPorts = 0 }) => {
   const requests: unknown[] = [];
   const server = createServer(async (req, res) => {
     req.setEncoding("utf8");
@@ -62,7 +71,7 @@ test.each(cases)("matches the serialized ARM deploy request for $ports", async (
       },
       credentialSource: "environment",
       ingress,
-      ignored: { extraPorts: Math.max((ports?.length ?? 0) - 1, 0), source: true, providerOptions: 1 },
+      ignored: { extraPorts: ignoredExtraPorts, source: true, providerOptions: 1 },
       provenance: {
         endpointOrigin: "adapter",
         apiVersion: "default",
@@ -73,7 +82,10 @@ test.each(cases)("matches the serialized ARM deploy request for $ports", async (
         ingress: ingress && {
           targetPort: "operation",
           external: ports?.[0]?.public === undefined ? "default" : "operation",
-          transport: ports?.[0]?.protocol === undefined ? "default" : "operation"
+          transport: ports?.[0]?.protocol === undefined ? "default" : "operation",
+          ...(ports?.some(({ public: external, protocol }, index) => index > 0 && external === false && protocol === "tcp")
+            ? { additionalPortMappings: "operation" }
+            : {})
         }
       }
     });
@@ -110,4 +122,32 @@ test("inspects without credentials and projects only the origin of an overridden
   expect(plan.credentialSource).toBe("missing");
   expect(plan.endpointOrigin).toBe("https://example.test");
   expect(JSON.stringify(plan)).not.toContain("sentinel");
+});
+
+const refused: Array<{ ports: DeployServiceSpec["ports"]; apiVersion?: string; message: string }> = [
+  {
+    ports: [{ port: 8080 }, { port: 9090, public: false }],
+    message: "supports up to five valid private secondary TCP ports"
+  },
+  {
+    ports: [{ port: 8080 }, { port: 8080, public: false, protocol: "tcp" }],
+    message: "cannot map a private secondary port with a duplicate target"
+  },
+  {
+    ports: [{ port: 8080 }, { port: 9090, public: false, protocol: "tcp" }],
+    apiVersion: "2023-05-01",
+    message: "require ARM API version 2023-05-02-preview or newer"
+  }
+];
+
+test.each(refused)("rejects unsupported private ingress before sending a request ($message)", async ({ ports, apiVersion, message }) => {
+  for (const [key, value] of Object.entries(environment)) vi.stubEnv(key, value);
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  const options = { apiVersion, fetch };
+  const spec = { name: "api", image: "example", ports };
+
+  expect(() => inspectServiceDeployRequest(spec, options)).toThrow(message);
+  const capsule = new Capsule({ adapter: azureContainerApps(options) });
+  await expect(capsule.service.deploy(spec)).rejects.toThrow(message);
+  expect(fetch).not.toHaveBeenCalled();
 });
