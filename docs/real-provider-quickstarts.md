@@ -301,7 +301,7 @@ Cleanup: `capsule.service.delete(...)` deletes a Cloud Run service and reports `
 
 Options: `operationTimeoutMs` is the server-side wait sent with each `operations.wait` call; `operationDeadlineMs` (default `operationTimeoutMs`, else 300000) is the client budget across all waits; `operationPollIntervalMs` (default 1000); `requestTimeoutMs` (default 60000) bounds one HTTP request and its body; `maxResponseBytes` (default 32 MiB); `projectNumber` lets full resource names that use the numeric project number pass the scope check. Resource names outside the configured project and location are rejected before any request. Command healthchecks are rejected; path probes are supported.
 
-Caveat: IAM, public access, networking, logging, and billing are Google Cloud concerns delegated to Cloud Run. Service rollback moves 100% of traffic to one revision; partial traffic splits are rejected until Capsule has an explicit split-release contract.
+Caveat: IAM, public access, networking, logging, and billing are Google Cloud concerns delegated to Cloud Run. Service rollback moves 100% of traffic to one revision; partial traffic splits are rejected until Capsule has an explicit split-release contract. For service diagnostics, Capsule reports HTTP status, operation IDs and structured state and omits free-form provider errors that can echo supplied values. View detailed diagnostics in Google Cloud.
 
 ## Vercel
 
