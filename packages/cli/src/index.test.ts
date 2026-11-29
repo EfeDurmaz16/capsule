@@ -19,6 +19,7 @@ import {
   createShellCompletionScript,
   liveTestCommandPlan,
   main,
+  runCli,
   parse,
   redactPolicyExplanation,
   selectProvidersForRecipe,
@@ -1539,6 +1540,51 @@ describe("CLI provider verification matrix", () => {
 });
 
 describe("CLI service lifecycle parsing", () => {
+  test("Cloud Run deploy JSON and HTTP errors keep failure codes without provider diagnostic text", async () => {
+    const sentinel = "synthetic-inline-value-echoed-by-provider";
+    const operation = { name: "operations/deploy", done: true, error: { code: 3, message: sentinel, details: [{ description: sentinel }] } };
+    const fetchFixture = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ name: operation.name, done: false }))
+      .mockResolvedValueOnce(Response.json(operation))
+      .mockResolvedValueOnce(Response.json({ error: { code: 400, message: sentinel } }, { status: 400 }));
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubEnv("GOOGLE_OAUTH_ACCESS_TOKEN", "test-access-token");
+    vi.stubGlobal("fetch", fetchFixture);
+    try {
+      const args = [
+        "service",
+        "deploy",
+        "--adapter",
+        "cloud-run",
+        "--project-id",
+        "proj",
+        "--location",
+        "us-central1",
+        "--name",
+        "api",
+        "--image",
+        "fixture/api",
+        "--json"
+      ];
+      await runCli(args);
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+        status: "failed",
+        metadata: { operation: { name: operation.name, error: { code: 3 } } }
+      });
+      expect(await runCli(args)).not.toBe(0);
+      expect(error.mock.calls[0]?.[0]).toContain("HTTP status 400");
+      expect(JSON.stringify([log.mock.calls, error.mock.calls])).not.toContain(sentinel);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      log.mockRestore();
+      error.mockRestore();
+      process.exitCode = undefined;
+    }
+  });
+
   test("Cloud Run deploy sends native secret references and deploy/status JSON omits inline values", async () => {
     const serviceName = "projects/proj/locations/us-central1/services/api";
     const secretEnv = [
