@@ -3,6 +3,7 @@ import {
   AdapterExecutionError,
   CleanupFailureError,
   PartialEffectsError,
+  PendingOperationError,
   UnknownOutcomeError,
   resourceLocator,
   type PartialEffects,
@@ -100,6 +101,10 @@ const provider = "neon";
 const adapter = "neon";
 const adapterVersion = "0.1.1";
 const providerApiVersion = "v2";
+
+function isNeonResourceId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value);
+}
 
 export const neonCapabilities: CapabilityMap = {
   database: {
@@ -228,6 +233,29 @@ async function cleanupCreatedBranch(
   }
 }
 
+async function confirmBranchDeletion(client: NeonClient, spec: DeleteDatabaseBranchSpec, path: string, response: NeonBranchResponse): Promise<void> {
+  const branch = response?.branch;
+  const operations = response?.operations;
+  const resource = resourceLocator({ provider, kind: "branch", nativeId: spec.branchId, scope: { project: spec.project } });
+  const pending = (state: string, cause?: unknown) =>
+    new PendingOperationError("Neon branch removal has not been confirmed.", { operation: "database.branchDelete", resource, state }, cause);
+  if (branch?.id !== spec.branchId || (branch.project_id !== undefined && branch.project_id !== spec.project) || !Array.isArray(operations)) {
+    throw pending("unverified_delete_response");
+  }
+  const failed = operations.find((operation) => failedOperationStatuses.has(operation?.status ?? "") || operation?.status === "cancelled");
+  if (failed) throw new AdapterExecutionError("Neon branch deletion failed.", { resource, operationId: failed.id, status: failed.status });
+  if (operations.some((operation) => !operation || !settledOperationStatuses.has(operation.status ?? ""))) {
+    throw pending("operations_pending");
+  }
+  try {
+    await client.request<NeonBranchResponse>({ path });
+  } catch (error) {
+    if (providerErrorStatus(error) === 404) return;
+    throw pending("observation_failed", error);
+  }
+  throw pending("branch_still_visible");
+}
+
 export function neon(options: NeonAdapterOptions = {}): CapsuleAdapter {
   const getClient = () => new NeonClient(options);
   return {
@@ -241,6 +269,9 @@ export function neon(options: NeonAdapterOptions = {}): CapsuleAdapter {
           const client = getClient();
           const startedAt = new Date();
           const requestedExpiration = options.branchExpiration === "native" ? expirationTimestamp(spec.ttlMs, startedAt) : undefined;
+          if (requestedExpiration !== undefined && !isNeonResourceId(spec.project)) {
+            throw new AdapterExecutionError("Neon native expiration requires a valid project ID.");
+          }
           const branchesPath = `/projects/${encodeURIComponent(spec.project)}/branches`;
           const response = await client.request<NeonBranchResponse>({
             method: "POST",
@@ -249,14 +280,14 @@ export function neon(options: NeonAdapterOptions = {}): CapsuleAdapter {
           });
           if (requestedExpiration !== undefined) {
             const created = response?.branch;
-            const hasBranchId = typeof created?.id === "string" && /^[A-Za-z0-9_-]+$/.test(created.id);
+            const hasBranchId = isNeonResourceId(created?.id);
             if (!hasBranchId || created.name !== spec.name || (created.project_id !== undefined && created.project_id !== spec.project)) {
-              const resources = hasBranchId ? [resourceLocator({ provider, kind: "branch", nativeId: created.id, scope: { project: spec.project } })] : [];
               throw new PartialEffectsError("Neon returned an unverified branch identity after creation; automatic cleanup was not attempted.", {
                 operation: "database.branchCreate",
                 outcome: "unknown",
-                resources,
-                cleanup: { status: "not-attempted", residual: resources }
+                // Actionable locators can become preview cleanup targets. The reported identity here is unproven.
+                resources: [],
+                cleanup: { status: "not-attempted" }
               });
             }
             try {
@@ -349,13 +380,18 @@ export function neon(options: NeonAdapterOptions = {}): CapsuleAdapter {
           };
         },
         delete: async (spec: DeleteDatabaseBranchSpec, context: AdapterContext): Promise<DeletedDatabaseBranch> => {
+          if (!isNeonResourceId(spec.project) || !isNeonResourceId(spec.branchId)) {
+            throw new AdapterExecutionError("Neon branch cleanup requires a valid project ID and branch ID.");
+          }
           const client = getClient();
           const startedAt = new Date();
+          const path = `/projects/${encodeURIComponent(spec.project)}/branches/${encodeURIComponent(spec.branchId)}`;
+          let response: NeonBranchResponse | undefined;
           let alreadyAbsent = false;
           try {
-            await client.request<unknown>({
+            response = await client.request<NeonBranchResponse | undefined>({
               method: "DELETE",
-              path: `/projects/${encodeURIComponent(spec.project)}/branches/${encodeURIComponent(spec.branchId)}`,
+              path,
               query: { hard_delete: spec.hardDelete }
             });
           } catch (error) {
@@ -364,6 +400,7 @@ export function neon(options: NeonAdapterOptions = {}): CapsuleAdapter {
             }
             alreadyAbsent = true;
           }
+          if (response !== undefined) await confirmBranchDeletion(client, spec, path, response);
           const receipt = context.receipts
             ? context.createReceipt({
                 type: "database.branch.delete",

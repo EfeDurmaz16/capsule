@@ -61,6 +61,7 @@ function fakeNeonFetch(calls: FetchCall[]) {
     const url = String(input);
     const method = init.method ?? "GET";
     calls.push({ method, url });
+    if (method === "GET") return Response.json({ message: "branch not found" }, { status: 404 });
     const branchId = method === "DELETE" ? (url.split("/branches/")[1]?.split("?")[0] ?? "br_fixture") : "br_fixture";
     return new Response(JSON.stringify({ branch: { id: branchId, name: "audit", parent_id: "br_main", current_state: "ready" }, operations: [] }), {
       status: 200,
@@ -332,7 +333,11 @@ describe("M1 audit regressions: cli", () => {
         calls
       );
       expect(result.outcome).toBe("resolved");
-      expect(calls).toEqual([{ method: "DELETE", url: "https://console.neon.tech/api/v2/projects/audit/branches/br_xxx?hard_delete=true" }]);
+      const url = "https://console.neon.tech/api/v2/projects/audit/branches/br_xxx";
+      expect(calls).toEqual([
+        { method: "DELETE", url: `${url}?hard_delete=true` },
+        { method: "GET", url }
+      ]);
       expect(result.calls).toEqual([]);
     });
 
