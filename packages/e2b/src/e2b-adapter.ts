@@ -190,9 +190,11 @@ function policyNotes(context: AdapterContext, nativeAllowlist: boolean): string[
     notes.push("E2B internet access is disabled with allowInternetAccess=false for this sandbox.");
   }
   if (context.policy.network?.mode === "allowlist") {
-    notes.push(nativeAllowlist
-      ? "E2B create requested a native IPv4 egress allowlist with default deny."
-      : "E2B host allowlist is best-effort. Enable enforceIpv4EgressAllowlist to require IPv4 egress rules.");
+    notes.push(
+      nativeAllowlist
+        ? "E2B create requested a native IPv4 egress allowlist with default deny."
+        : "E2B host allowlist is best-effort. Enable enforceIpv4EgressAllowlist to require IPv4 egress rules."
+    );
   }
   if (context.policy.filesystem) {
     notes.push("Filesystem policy is emulated at the Capsule adapter boundary, not enforced inside the E2B VM.");
@@ -213,12 +215,7 @@ function ipv4EgressRules(context: AdapterContext, required: boolean): SandboxOpt
   return { allowOut: [...hosts], denyOut: [ALL_TRAFFIC] };
 }
 
-function createOptions(
-  spec: CreateSandboxSpec,
-  context: AdapterContext,
-  options: E2BAdapterOptions,
-  network: SandboxOpts["network"]
-): Record<string, unknown> {
+function createOptions(spec: CreateSandboxSpec, context: AdapterContext, options: E2BAdapterOptions, network: SandboxOpts["network"]): Record<string, unknown> {
   return {
     apiKey: options.apiKey,
     envs: spec.env,

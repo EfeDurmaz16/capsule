@@ -151,15 +151,17 @@ describe("e2b adapter", () => {
       const sandbox = await capsule.sandbox.create({ image: "base" });
       expect(sandbox.handle.id).toBe("capsule-fixture");
       await sandbox.destroy();
-      expect(bodies).toEqual([expect.objectContaining({
-        network: { allowOut: ["203.0.113.7", "198.51.100.4"], denyOut: ["0.0.0.0/0"] }
-      })]);
+      expect(bodies).toEqual([
+        expect.objectContaining({
+          network: { allowOut: ["203.0.113.7", "198.51.100.4"], denyOut: ["0.0.0.0/0"] }
+        })
+      ]);
       const createPolicy = store.receipts.find((receipt) => receipt.type === "sandbox.create")?.policy;
       expect(createPolicy?.network?.support).toBe("native");
       expect(createPolicy?.notes).toContain("E2B create requested a native IPv4 egress allowlist with default deny.");
     } finally {
       vi.unstubAllEnvs();
-      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
     }
   });
 
