@@ -1,7 +1,9 @@
-import { CommandExitError, Sandbox as E2BSandbox } from "e2b";
+import { isIPv4 } from "node:net";
+import { ALL_TRAFFIC, CommandExitError, ConnectionConfig, Sandbox as E2BSandbox, type SandboxOpts } from "e2b";
 import {
   AdapterExecutionError,
   CleanupFailureError,
+  PolicyViolationError,
   ProviderAuthError,
   ProviderRateLimitError,
   ProviderValidationError,
@@ -22,7 +24,8 @@ import {
   type ExecSpec,
   type FileEntry,
   type Sandbox,
-  type SandboxHandle
+  type SandboxHandle,
+  type SupportLevel
 } from "@capsule-sdk/core";
 
 interface E2BCommandResult {
@@ -72,6 +75,8 @@ export interface E2BAdapterOptions {
   defaultTemplate?: string;
   defaultCwd?: string;
   secure?: boolean;
+  /** Require E2B IPv4 egress rules when the Capsule policy requests an allowlist. */
+  enforceIpv4EgressAllowlist?: boolean;
   sandboxClass?: E2BSandboxClass;
 }
 
@@ -175,13 +180,19 @@ function uploadBlob(data: Uint8Array): Blob {
   return new Blob([data as Uint8Array<ArrayBuffer>]);
 }
 
-function policyNotes(context: AdapterContext): string[] {
+function networkPolicySupport(context: AdapterContext, nativeAllowlist: boolean): SupportLevel {
+  return context.policy.network?.mode === "allowlist" && !nativeAllowlist ? "unsupported" : "native";
+}
+
+function policyNotes(context: AdapterContext, nativeAllowlist: boolean): string[] {
   const notes: string[] = ["E2B isolation is provided by the E2B cloud sandbox provider, not by Capsule itself."];
   if (context.policy.network?.mode === "none") {
     notes.push("E2B internet access is disabled with allowInternetAccess=false for this sandbox.");
   }
   if (context.policy.network?.mode === "allowlist") {
-    notes.push("Host allowlist network policy is not modeled by this adapter yet; enforcement is delegated/best-effort.");
+    notes.push(nativeAllowlist
+      ? "E2B create requested a native IPv4 egress allowlist with default deny."
+      : "E2B host allowlist is best-effort. Enable enforceIpv4EgressAllowlist to require IPv4 egress rules.");
   }
   if (context.policy.filesystem) {
     notes.push("Filesystem policy is emulated at the Capsule adapter boundary, not enforced inside the E2B VM.");
@@ -189,13 +200,32 @@ function policyNotes(context: AdapterContext): string[] {
   return notes;
 }
 
-function createOptions(spec: CreateSandboxSpec, context: AdapterContext, options: E2BAdapterOptions): Record<string, unknown> {
+function ipv4EgressRules(context: AdapterContext, required: boolean): SandboxOpts["network"] {
+  if (!required || context.policy.network?.mode !== "allowlist") return undefined;
+
+  const hosts = context.policy.network.allowedHosts ?? [];
+  if (hosts.length === 0 || [...hosts].some((host) => typeof host !== "string" || !isIPv4(host))) {
+    throw new PolicyViolationError("E2B IPv4 egress allowlist requires at least one IPv4 address literal.", ["network.allowedHosts"]);
+  }
+  if (new ConnectionConfig().debug) {
+    throw new PolicyViolationError("E2B debug mode bypasses sandbox creation and cannot apply IPv4 egress rules.", ["network.allowedHosts"]);
+  }
+  return { allowOut: [...hosts], denyOut: [ALL_TRAFFIC] };
+}
+
+function createOptions(
+  spec: CreateSandboxSpec,
+  context: AdapterContext,
+  options: E2BAdapterOptions,
+  network: SandboxOpts["network"]
+): Record<string, unknown> {
   return {
     apiKey: options.apiKey,
     envs: spec.env,
     timeoutMs: spec.timeoutMs,
     secure: options.secure,
     allowInternetAccess: context.policy.network?.mode === "none" ? false : undefined,
+    network,
     metadata: {
       ...(spec.name ? { name: spec.name } : {}),
       ...(spec.labels ?? {}),
@@ -274,7 +304,8 @@ class E2BCapsuleSandbox implements Sandbox {
     private readonly sandbox: E2BSandboxInstance,
     readonly handle: SandboxHandle,
     private readonly context: AdapterContext,
-    private readonly defaultCwd: string | undefined
+    private readonly defaultCwd: string | undefined,
+    private readonly nativeAllowlist: boolean
   ) {}
 
   async exec(spec: ExecSpec): Promise<ExecResult> {
@@ -286,7 +317,11 @@ class E2BCapsuleSandbox implements Sandbox {
       );
     }
     const startedAt = new Date();
-    const policy = this.context.evaluatePolicy({ env: spec.env, timeoutMs: spec.timeoutMs });
+    const policy = this.context.evaluatePolicy({
+      env: spec.env,
+      timeoutMs: spec.timeoutMs,
+      networkPolicySupport: networkPolicySupport(this.context, this.nativeAllowlist)
+    });
     const command = commandToString(spec.command);
     const receiptCommand = commandForReceipt(spec.command);
     let result: E2BCommandResult;
@@ -317,7 +352,7 @@ class E2BCapsuleSandbox implements Sandbox {
           exitCode: result.exitCode,
           stdout,
           stderr,
-          policy: { ...policy, notes: [...policy.notes, ...policyNotes(this.context)] },
+          policy: { ...policy, notes: [...policy.notes, ...policyNotes(this.context, this.nativeAllowlist)] },
           resource: { id: this.handle.id, status: "running" },
           metadata: e2bReceiptMetadata(result.error ? { error: result.error } : undefined)
         })
@@ -351,7 +386,7 @@ class E2BCapsuleSandbox implements Sandbox {
         type: "sandbox.destroy",
         capabilityPath: "sandbox.destroy",
         startedAt,
-        policy: { decision: "allowed", applied: this.context.policy, notes: policyNotes(this.context) },
+        policy: { decision: "allowed", applied: this.context.policy, notes: policyNotes(this.context, this.nativeAllowlist) },
         resource: { id: this.handle.id, status: "deleted" },
         metadata: e2bReceiptMetadata()
       });
@@ -369,8 +404,13 @@ export function e2b(options: E2BAdapterOptions = {}): CapsuleAdapter {
     sandbox: {
       create: async (spec: CreateSandboxSpec, context: AdapterContext): Promise<Sandbox> => {
         const startedAt = new Date();
-        const policy = context.evaluatePolicy({ env: spec.env, timeoutMs: spec.timeoutMs });
-        const sandboxOptions = removeUndefined(createOptions(spec, context, options));
+        const network = ipv4EgressRules(context, options.enforceIpv4EgressAllowlist === true);
+        const policy = context.evaluatePolicy({
+          env: spec.env,
+          timeoutMs: spec.timeoutMs,
+          networkPolicySupport: networkPolicySupport(context, network !== undefined)
+        });
+        const sandboxOptions = removeUndefined(createOptions(spec, context, options, network));
         const template = spec.image ?? options.defaultTemplate;
         const sandbox = await callProvider("E2B sandbox creation failed.", () =>
           template ? sandboxClass.create(template, sandboxOptions) : sandboxClass.create(sandboxOptions)
@@ -391,12 +431,12 @@ export function e2b(options: E2BAdapterOptions = {}): CapsuleAdapter {
               capabilityPath: "sandbox.create",
               startedAt,
               image: template,
-              policy: { ...policy, notes: [...policy.notes, ...policyNotes(context)] },
+              policy: { ...policy, notes: [...policy.notes, ...policyNotes(context, network !== undefined)] },
               resource: { id: sandbox.sandboxId, status: "running" },
               metadata: e2bReceiptMetadata({ domain: sandbox.sandboxDomain, labels: spec.labels })
             });
           }
-          return new E2BCapsuleSandbox(sandbox, handle, context, spec.cwd ?? options.defaultCwd);
+          return new E2BCapsuleSandbox(sandbox, handle, context, spec.cwd ?? options.defaultCwd, network !== undefined);
         } catch (error) {
           return await killSandboxAfterFailure(sandbox, "kill-created-sandbox", error);
         }

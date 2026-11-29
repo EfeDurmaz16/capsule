@@ -21,7 +21,7 @@ const adapterDefinitions = [
     displayName: "E2B",
     packageDir: "e2b",
     notes:
-      "Cloud sandbox create, exec, file read/write/list, and destroy are implemented through the E2B SDK. A nonzero exit is a normal result; exec input, artifacts and streaming logs are unsupported, and port exposure is experimental (per-port E2B hosts)."
+      "Cloud sandbox create, exec, file read/write/list, and destroy are implemented through the E2B SDK. A nonzero exit is a normal result; exec input, artifacts and streaming logs are unsupported, and port exposure is experimental (per-port E2B hosts). Enable `enforceIpv4EgressAllowlist` to require literal IPv4 destinations with provider default deny for IPv4 egress. Hostname, IPv6 and CIDR entries are rejected. Literal IPv4 destinations avoid the implicit DNS exception that E2B documents for hostname rules. The request configures IPv4 only; IPv6, provider-internal traffic, and actual packet filtering are outside the adapter's verification. Legacy allowlists are best-effort. [E2B Internet access](https://docs.e2b.dev/network/internet-access)."
   },
   {
     displayName: "Daytona",

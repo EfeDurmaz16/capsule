@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { createServer } from "node:http";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AdapterExecutionError,
   Capsule,
   CleanupFailureError,
   MemoryReceiptStore,
+  PolicyViolationError,
   ProviderAuthError,
   ProviderRateLimitError,
   UnknownOutcomeError,
@@ -111,6 +113,97 @@ describe("e2b adapter", () => {
   it("declares no capability that has no invocable Capsule surface", () => {
     expect(e2bCapabilities.sandbox?.artifacts).toBe("unsupported");
     expect(e2bCapabilities.sandbox?.streamingLogs).toBe("unsupported");
+  });
+
+  it("sends the native IPv4 allow and deny rules to the E2B control plane", async () => {
+    const bodies: unknown[] = [];
+    const server = createServer(async (request, response) => {
+      if (request.method === "POST" && request.url === "/sandboxes") {
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(Buffer.from(chunk));
+        bodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        response.writeHead(201, { "content-type": "application/json" });
+        response.end(JSON.stringify({ sandboxID: "capsule-fixture", templateID: "base", envdVersion: "0.2.0", domain: "localhost" }));
+      } else if (request.method === "DELETE" && request.url === "/sandboxes/capsule-fixture") {
+        response.writeHead(204).end();
+      } else {
+        response.writeHead(404).end();
+      }
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Missing E2B fixture address.");
+      vi.stubEnv("E2B_API_URL", `http://127.0.0.1:${address.port}`);
+      vi.stubEnv("E2B_DEBUG", "false");
+      vi.stubEnv("E2B_ACCESS_TOKEN", "");
+      const store = new MemoryReceiptStore();
+      const capsule = new Capsule({
+        adapter: e2b({ apiKey: "local-test-key", enforceIpv4EgressAllowlist: true }),
+        policy: { network: { mode: "allowlist", allowedHosts: ["203.0.113.7", "198.51.100.4"] } },
+        receipts: true,
+        receiptStore: store
+      });
+
+      const sandbox = await capsule.sandbox.create({ image: "base" });
+      expect(sandbox.handle.id).toBe("capsule-fixture");
+      await sandbox.destroy();
+      expect(bodies).toEqual([expect.objectContaining({
+        network: { allowOut: ["203.0.113.7", "198.51.100.4"], denyOut: ["0.0.0.0/0"] }
+      })]);
+      const createPolicy = store.receipts.find((receipt) => receipt.type === "sandbox.create")?.policy;
+      expect(createPolicy?.network?.support).toBe("native");
+      expect(createPolicy?.notes).toContain("E2B create requested a native IPv4 egress allowlist with default deny.");
+    } finally {
+      vi.unstubAllEnvs();
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it.each([[], ["api.example.com"], ["2001:db8::1"], ["203.0.113.0/24"], ["203.0.113.7", "*.example.com"]].map((hosts) => ({ hosts })))(
+    "rejects unsupported required destinations before invoking the SDK ($hosts)",
+    async ({ hosts }) => {
+      const capsule = new Capsule({
+        adapter: e2b({ sandboxClass: FakeE2BSandbox, enforceIpv4EgressAllowlist: true }),
+        policy: { network: { mode: "allowlist", allowedHosts: hosts } }
+      });
+
+      await expect(capsule.sandbox.create({ image: "base" })).rejects.toBeInstanceOf(PolicyViolationError);
+      expect(FakeE2BSandbox.createdWith).toEqual([]);
+    }
+  );
+
+  it("rejects required IPv4 egress when E2B debug mode would bypass create", async () => {
+    vi.stubEnv("E2B_DEBUG", "true");
+    try {
+      const capsule = new Capsule({
+        adapter: e2b({ sandboxClass: FakeE2BSandbox, enforceIpv4EgressAllowlist: true }),
+        policy: { network: { mode: "allowlist", allowedHosts: ["203.0.113.7"] } }
+      });
+
+      await expect(capsule.sandbox.create({ image: "base" })).rejects.toThrow("E2B debug mode bypasses sandbox creation");
+      expect(FakeE2BSandbox.createdWith).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("preserves the legacy best-effort allowlist path", async () => {
+    const store = new MemoryReceiptStore();
+    const capsule = new Capsule({
+      adapter: e2b({ sandboxClass: FakeE2BSandbox }),
+      policy: { network: { mode: "allowlist", allowedHosts: ["api.example.com"] } },
+      receipts: true,
+      receiptStore: store
+    });
+
+    const sandbox = await capsule.sandbox.create({ image: "base" });
+    await sandbox.exec({ command: "true" });
+    expect(FakeE2BSandbox.createdWith).toEqual(["base", { metadata: {} }]);
+    expect(store.receipts.map((receipt) => receipt.policy.network?.support)).toEqual(["unsupported", "unsupported"]);
   });
 
   it("creates a sandbox and maps file and exec operations", async () => {
