@@ -127,14 +127,55 @@ Color marks only the `Error:` prefix; the text says the same thing without it. P
 
 ## Environment and configuration
 
-| Source                                                   | Effect                                                                                                                                                        |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Flags                                                    | Win over everything below                                                                                                                                     |
-| `capsule.config.json` in the working directory           | Default `adapter`, `policyFile`, and `receipts.path`. An invalid file fails every command except `doctor` (reason `invalid_config`, exit 2), which reports it |
-| Provider variables (`E2B_API_KEY`, `FLY_API_TOKEN`, ...) | Read by the adapters; `capsule doctor` shows which are set, never their values                                                                                |
-| `CI`, `NO_COLOR`, `FORCE_COLOR`, `TERM`                  | Interaction and color, above                                                                                                                                  |
+| Source                                                   | Effect                                                                                                                                                  |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Flags                                                    | Win over everything below                                                                                                                               |
+| `capsule.config.json` in the working directory           | Default `adapter`, `policyFile`, and `receipts.path`. An invalid file fails commands that use it (reason `invalid_config`, exit 2). `doctor` reports it |
+| Provider variables (`E2B_API_KEY`, `FLY_API_TOKEN`, ...) | Read by the adapters; `capsule doctor` shows which are set, never their values                                                                          |
+| `CI`, `NO_COLOR`, `FORCE_COLOR`, `TERM`                  | Interaction and color, above                                                                                                                            |
 
 With no adapter from a flag or the config, Capsule uses `docker`. An unknown adapter name fails with exit 2 and lists the valid names.
+
+## Deploy a service from JSON
+
+Cloud Run and Azure Container Apps publish a JSON Schema for their supported service deploy file. Schema discovery needs only the adapter name and works without provider credentials. Save the schema for editor completion or for a tool that produces configuration.
+
+```sh
+capsule service schema --adapter cloud-run --json > cloud-run.schema.json
+capsule service schema --adapter azure-container-apps --json > azure.schema.json
+```
+
+For Cloud Run, save this as `cloud-run.json`. Use an image that the project can pull. The port is the HTTP port inside the container. When using `secretEnv`, the Cloud Run service identity needs access to the referenced Secret Manager versions.
+
+```json
+{
+  "name": "api",
+  "image": "docker.io/library/nginx:1.28",
+  "port": 80
+}
+```
+
+```sh
+capsule service deploy --config-file cloud-run.json --adapter cloud-run --project-id "$GOOGLE_CLOUD_PROJECT" --location us-central1 --json
+```
+
+For Azure, save this as `azure.json`. `internal` limits ingress to the Container Apps environment. `external` allows access beyond the environment subject to its networking. When ingress is present, set visibility explicitly. The transport defaults to `http`.
+
+```json
+{
+  "name": "api",
+  "image": "docker.io/library/nginx:1.28",
+  "ingress": { "port": 80, "visibility": "internal" }
+}
+```
+
+```sh
+capsule service deploy --config-file azure.json --adapter azure-container-apps --json
+```
+
+Set your normal provider credentials and target before deploying. See the [Cloud Run](real-provider-quickstarts.md#cloud-run) and [Azure](real-provider-quickstarts.md#azure-container-apps) quickstarts. A deploy may create billable resources. The CLI validates the selected file before any provider request. Use either a deployment file or the workload flags `--name`, `--image`, `--port`, and `--secret-env`. Target, policy, and receipt flags can accompany a file.
+
+SDK consumers can import `CloudRunServiceDeployConfig`, `cloudRunServiceDeployConfigSchema`, and `parseCloudRunServiceDeployConfig` from `@capsule-sdk/cloud-run`. The Azure equivalents are `AzureServiceDeployConfig`, `azureServiceDeployConfigSchema`, and `parseAzureServiceDeployConfig` from `@capsule-sdk/azure`. Both parsers return a spec for `capsule.service.deploy`. The file profiles cover only the input fields in the two schemas. Use the existing SDK operation spec for additional supported options.
 
 ## gc
 

@@ -37,7 +37,7 @@ capability s <path> Capability path, for example job.run
 cleanup-file s <file> Preview cleanup plan file
 cluster s <name> ECS cluster
 compatibility-date s <date> Cloudflare Workers compatibility date
-config-file s <file> Preview config file
+config-file s <file> Operation configuration JSON file
 container-name s <name> ECS container name
 context s <name> Kubernetes context
 database s <name> Neon database name
@@ -196,12 +196,15 @@ export const commandSpecs: Record<string, CommandSpec> = {
     summary: "Deploy, inspect, or delete a provider service",
     usage: [
       "service [deploy] --name <name> --image <image> [--port <port>] [options]",
+      "service deploy --config-file <file> --adapter <name> [options]",
+      "service schema --adapter <name> [--json]",
       "service status --id <id> [options]",
       "service delete --id <id> --yes [options]"
     ],
-    options: [...executionOptions, "name", "id", "port", "secret-env", "force", "reason", "yes"],
+    options: [...executionOptions, "name", "id", "port", "secret-env", "config-file", "force", "reason", "yes"],
     actions: {
       deploy: { summary: "Deploy a service (default)" },
+      schema: { summary: "Print a service deploy configuration JSON Schema" },
       status: { summary: "Show a service's status", args: ["id"] },
       delete: { summary: "Delete a service (asks first)", args: ["id"] }
     },
@@ -487,6 +490,10 @@ export function parseCommandLine(argv: string[]): ParsedLine {
     throw usageError(`Unexpected argument "${extra}" for capsule ${path.join(" ")}.${where}`, "invalid_arguments", { hint: helpHint(path) });
   }
   const action = path[1];
+  if (parsed.command === "service" && action === "schema") {
+    const unsupported = seen.find((name) => name !== "adapter" && !globalOptionSpecs[name]);
+    if (unsupported) throw usageError(`capsule service schema does not take --${unsupported}.`, "unknown_option");
+  }
   const takesCommand = command.passthrough && (action === undefined || action === "run");
   if (parsed.passthrough.length > 0 && !takesCommand) {
     throw usageError(`capsule ${path.join(" ")} does not take a command after --.`, "invalid_arguments", { hint: helpHint(path) });

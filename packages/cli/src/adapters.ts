@@ -5,7 +5,7 @@
 // time and memory. Each factory below is imported only when a command actually selects that adapter.
 // Loading a module has no side effects beyond module evaluation: no client, credential lookup or
 // network call happens until the returned factory is invoked by createCapsule.
-import type { CapsuleAdapter } from "@capsule-sdk/core";
+import type { CapsuleAdapter, DeployServiceSpec } from "@capsule-sdk/core";
 
 export const providerAdapterNames = [
   "azure-container-apps",
@@ -28,6 +28,25 @@ export type ProviderAdapterName = (typeof providerAdapterNames)[number];
 
 export function isProviderAdapterName(value: string): value is ProviderAdapterName {
   return (providerAdapterNames as readonly string[]).includes(value);
+}
+
+export const serviceDeployProfileAdapters = ["cloud-run", "azure-container-apps"] as const;
+
+interface ServiceDeployProfile {
+  schema: object;
+  parse: (value: unknown) => DeployServiceSpec;
+}
+
+export async function loadServiceDeployProfile(adapter: string | undefined): Promise<ServiceDeployProfile | undefined> {
+  if (adapter === "cloud-run") {
+    const { cloudRunServiceDeployConfigSchema, parseCloudRunServiceDeployConfig } = await import("@capsule-sdk/cloud-run");
+    return { schema: cloudRunServiceDeployConfigSchema, parse: parseCloudRunServiceDeployConfig };
+  }
+  if (adapter === "azure-container-apps") {
+    const { azureServiceDeployConfigSchema, parseAzureServiceDeployConfig } = await import("@capsule-sdk/azure");
+    return { schema: azureServiceDeployConfigSchema, parse: parseAzureServiceDeployConfig };
+  }
+  return undefined;
 }
 
 // The CLI-relevant subset of parsed flags that adapter factories read.
