@@ -25,7 +25,12 @@ import {
   type ServiceStatusResult,
   type ServiceStatusSpec
 } from "@capsule-sdk/core";
-import { AzureContainerAppsClient, type AzureContainerAppsClientOptions } from "./azure-container-apps-client.js";
+import {
+  AzureContainerAppsClient,
+  azureContainerAppsResourcePath,
+  resolveAzureContainerAppsTarget,
+  type AzureContainerAppsClientOptions
+} from "./azure-container-apps-client.js";
 
 export interface AzureContainerAppsAdapterOptions extends AzureContainerAppsClientOptions {
   location?: string;
@@ -130,7 +135,7 @@ function tagsWithOperationTag(
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
-function serviceBody(spec: DeployServiceSpec, options: AzureContainerAppsAdapterOptions) {
+function serviceBody(spec: DeployServiceSpec, options: AzureContainerAppsAdapterOptions, environment = process.env) {
   const image = required("service image", spec.image);
   // The Container App template written below has no probes, so any healthcheck would be dropped.
   if (spec.healthcheck !== undefined) {
@@ -138,9 +143,9 @@ function serviceBody(spec: DeployServiceSpec, options: AzureContainerAppsAdapter
   }
   const port = spec.ports?.[0]?.port;
   return {
-    location: required("location", options.location ?? process.env.AZURE_LOCATION),
+    location: required("location", options.location ?? environment.AZURE_LOCATION),
     properties: {
-      environmentId: required("environmentId", options.environmentId ?? process.env.AZURE_CONTAINERAPPS_ENVIRONMENT_ID),
+      environmentId: required("environmentId", options.environmentId ?? environment.AZURE_CONTAINERAPPS_ENVIRONMENT_ID),
       workloadProfileName: options.workloadProfileName,
       configuration: {
         ingress: port
@@ -161,6 +166,59 @@ function serviceBody(spec: DeployServiceSpec, options: AzureContainerAppsAdapter
     },
     tags: tagsWithOperationTag(spec.labels, spec.idempotencyKey, "service.deploy")
   };
+}
+
+function prepareServiceDeployRequest(
+  spec: DeployServiceSpec,
+  options: AzureContainerAppsAdapterOptions,
+  target: Pick<AzureContainerAppsClient, "subscriptionId" | "resourceGroupName" | "apiVersion">,
+  environment = process.env
+) {
+  return {
+    method: "PUT" as const,
+    path: azureContainerAppsResourcePath(target, "containerApps", spec.name),
+    body: serviceBody(spec, options, environment)
+  };
+}
+
+/** Internal request projection for configuration design. Account and resource fields are identifiers. */
+export function inspectServiceDeployRequest(spec: DeployServiceSpec, options: AzureContainerAppsAdapterOptions, environment = process.env) {
+  const target = resolveAzureContainerAppsTarget(options, environment);
+  const request = prepareServiceDeployRequest(spec, options, target, environment);
+  const { location, properties } = request.body;
+  const ingress = properties.configuration.ingress;
+  const accessToken = options.accessToken ?? environment.AZURE_ACCESS_TOKEN;
+  return {
+    method: request.method,
+    path: request.path,
+    endpointOrigin: new URL(target.baseUrl).origin,
+    target: {
+      subscriptionId: target.subscriptionId,
+      resourceGroupName: target.resourceGroupName,
+      location,
+      environmentId: properties.environmentId
+    },
+    credentialSource: !accessToken ? "missing" : options.accessToken != null ? "adapter" : "environment",
+    ingress,
+    provenance: {
+      endpointOrigin: options.baseUrl != null ? "adapter" : "default",
+      apiVersion: options.apiVersion != null ? "adapter" : "default",
+      subscriptionId: options.subscriptionId != null ? "adapter" : "environment",
+      resourceGroupName: options.resourceGroupName != null ? "adapter" : "environment",
+      location: options.location != null ? "adapter" : "environment",
+      environmentId: options.environmentId != null ? "adapter" : "environment",
+      ingress: ingress && {
+        targetPort: "operation",
+        external: spec.ports?.[0]?.public != null ? "operation" : "default",
+        transport: spec.ports?.[0]?.protocol != null ? "operation" : "default"
+      }
+    },
+    ignored: {
+      extraPorts: Math.max((spec.ports?.length ?? 0) - 1, 0),
+      source: spec.source !== undefined,
+      providerOptions: Object.keys(spec.providerOptions ?? {}).length
+    }
+  } as const;
 }
 
 function jobBody(spec: RunJobSpec, options: AzureContainerAppsAdapterOptions) {
@@ -508,11 +566,7 @@ export function azureContainerApps(options: AzureContainerAppsAdapterOptions = {
         const startedAt = new Date();
         const policy = context.evaluatePolicy({ env: spec.env });
         const client = getClient();
-        const resource = await client.request<AzureResource>({
-          method: "PUT",
-          path: client.resourcePath("containerApps", spec.name),
-          body: serviceBody(spec, options)
-        });
+        const resource = await client.request<AzureResource>(prepareServiceDeployRequest(spec, options, client));
         const status = resourceStatus(resource);
         const id = resource.id ?? spec.name;
         const url = resource.properties?.configuration?.ingress?.fqdn ? `https://${resource.properties.configuration.ingress.fqdn}` : undefined;
