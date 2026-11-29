@@ -78,7 +78,7 @@ export async function loadProviderAdapter(name: ProviderAdapterName, options: Pr
     }
     case "cloud-run": {
       const { cloudRun } = await import("@capsule-sdk/cloud-run");
-      return cloudRun({ projectId: options.projectId, location: options.location });
+      return cloudRun({ projectId: options.projectId, location: options.location, accessToken: process.env.GOOGLE_OAUTH_ACCESS_TOKEN });
     }
     case "cloudflare": {
       const { cloudflare } = await import("@capsule-sdk/cloudflare");
