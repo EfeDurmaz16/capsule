@@ -309,6 +309,55 @@ describe("cloud-run adapter", () => {
     });
   });
 
+  it("omits provider diagnostics from failed service results and receipts", async () => {
+    const name = "projects/proj/locations/us-central1/services/api";
+    const sentinel = "synthetic-provider-diagnostic";
+    const condition = { state: "CONDITION_FAILED", reason: "REVISION_FAILED", message: `Invalid environment: ${sentinel}` };
+    const service = { name, terminalCondition: condition, conditions: [condition] };
+    const operation = { name: "operations/service", done: true, error: { code: 3, message: sentinel, details: [{ description: sentinel }] } };
+    const capsule = new Capsule({
+      adapter: cloudRun({
+        projectId: "proj",
+        location: "us-central1",
+        accessToken: "test-token",
+        fetch: async (url, init) => {
+          if (String(url).endsWith(":wait")) return response(operation);
+          if (init?.method === "GET") return response(service);
+          return response({ name: operation.name, done: false });
+        }
+      }),
+      receipts: true
+    });
+
+    const updated = await capsule.service.update({ id: "api", image: "fixture/api", env: { CONFIG: sentinel } });
+    const status = await capsule.service.status({ id: "api" });
+
+    expect(updated).toMatchObject({ status: "failed", metadata: { operation: { name: operation.name, error: { code: 3 } } } });
+    expect(updated.receipt).toMatchObject({ metadata: { operationResource: { error: { code: 3 } } } });
+    expect(status).toMatchObject({ status: "failed", metadata: { service: { terminalCondition: { reason: condition.reason } } } });
+    expect(JSON.stringify([updated, status])).not.toContain(sentinel);
+  });
+
+  it("classifies Cloud Run service HTTP failures without exposing the response body", async () => {
+    const sentinel = "synthetic-provider-rejection";
+    const capsule = new Capsule({
+      adapter: cloudRun({
+        projectId: "proj",
+        location: "us-central1",
+        accessToken: "test-token",
+        fetch: async () => response({ error: { status: "FAILED_PRECONDITION", message: sentinel, details: [{ description: sentinel }] } }, 412)
+      })
+    });
+
+    const failure = await capsule.service.deploy({ name: "api", image: "fixture/api", env: { CONFIG: sentinel } }).catch((error: unknown) => error);
+    expect(failure).toMatchObject({
+      message: "Cloud Run POST /v2/projects/proj/locations/us-central1/services failed with HTTP status 412.",
+      cause: { status: 412, providerError: { category: "validation", retryable: false, status: 412 } }
+    });
+    expect(failure).not.toHaveProperty("cause.error");
+    expect(JSON.stringify(failure)).not.toContain(sentinel);
+  });
+
   it("maps Cloud Run service status to ready, deploying, and failed states", async () => {
     const serviceName = "projects/proj/locations/europe-west1/services/api";
     const states = [

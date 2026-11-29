@@ -236,12 +236,13 @@ export class CloudRunClient {
       method: "POST",
       path: `/${this.parent()}/services`,
       query: { serviceId },
-      body
+      body,
+      hideErrorBody: true
     });
   }
 
   async getService(name: string): Promise<CloudRunService> {
-    return await this.request<CloudRunService>({ path: `/${name}` });
+    return await this.request<CloudRunService>({ path: `/${name}`, hideErrorBody: true });
   }
 
   async updateService(name: string, body: unknown, updateMask: string[], options: { forceNewRevision?: boolean } = {}): Promise<CloudRunOperation> {
@@ -249,23 +250,24 @@ export class CloudRunClient {
       method: "PATCH",
       path: `/${name}`,
       query: { updateMask: updateMask.join(","), forceNewRevision: options.forceNewRevision },
-      body
+      body,
+      hideErrorBody: true
     });
   }
 
   async listRevisions(serviceName: string): Promise<CloudRunListRevisionsResponse> {
-    return await this.request<CloudRunListRevisionsResponse>({ path: `/${serviceName}/revisions` });
+    return await this.request<CloudRunListRevisionsResponse>({ path: `/${serviceName}/revisions`, hideErrorBody: true });
   }
 
   async deleteService(name: string): Promise<CloudRunOperation> {
-    return await this.request<CloudRunOperation>({ method: "DELETE", path: `/${name}` });
+    return await this.request<CloudRunOperation>({ method: "DELETE", path: `/${name}`, hideErrorBody: true });
   }
 
   /**
    * One best-effort operations.wait call, for results that can report a transitional status. The
    * provider may return before the operation is done; callers must check `done`.
    */
-  async waitOperation<T>(operation: CloudRunOperation<T>): Promise<CloudRunOperation<T>> {
+  async waitOperation<T>(operation: CloudRunOperation<T>, kind?: "service"): Promise<CloudRunOperation<T>> {
     if (this.options.waitForOperations === false || operation.done) {
       return operation;
     }
@@ -275,6 +277,7 @@ export class CloudRunClient {
       path: `/${operation.name}:wait`,
       body: { timeout: waitTimeout(serverWaitMs) },
       idempotent: true,
+      hideErrorBody: kind === "service",
       timeoutMs: serverWaitMs + waitGraceMs
     });
   }
@@ -306,6 +309,7 @@ export class CloudRunClient {
           path: `/${operation.name}:wait`,
           body: { timeout: waitTimeout(waitMs) },
           idempotent: true,
+          hideErrorBody: target.resource.kind === "service",
           signal,
           timeoutMs: waitMs + waitGraceMs
         });
@@ -368,6 +372,8 @@ export class CloudRunClient {
     body?: unknown;
     /** Safe to repeat: a timeout is reported as retryable rather than as an unknown outcome. */
     idempotent?: boolean;
+    /** Service diagnostics may echo inline environment values. */
+    hideErrorBody?: boolean;
     signal?: AbortSignal;
     timeoutMs?: number;
   }): Promise<T> {
@@ -417,15 +423,18 @@ export class CloudRunClient {
         signal
       });
       if (!response.ok) {
+        const fallback = `${service} API request failed with status ${response.status}`;
+        if (options.hideErrorBody) {
+          void response.body?.cancel().catch(() => undefined);
+          // HTTP 412 is a permanent precondition failure even without the Google error document.
+          const code = response.status === 412 ? "FAILED_PRECONDITION" : undefined;
+          const classification = classifyProviderError({ status: response.status, headers: response.headers, code });
+          throw providerExecutionError(`${describe} failed with HTTP status ${response.status}.`, classification, { status: response.status });
+        }
         const { text } = await readBoundedText(response, maxErrorBodyBytes);
         const data = parseJson(text);
         const record = data && typeof data === "object" ? (data as { error?: { message?: unknown }; message?: unknown }) : undefined;
-        const message =
-          typeof record?.error?.message === "string"
-            ? record.error.message
-            : typeof record?.message === "string"
-              ? record.message
-              : `${service} API request failed with status ${response.status}`;
+        const message = typeof record?.error?.message === "string" ? record.error.message : typeof record?.message === "string" ? record.message : fallback;
         const providerError = classifyProviderError({ status: response.status, headers: response.headers, error: record?.error ?? record });
         throw providerExecutionError(message, providerError, {
           status: response.status,

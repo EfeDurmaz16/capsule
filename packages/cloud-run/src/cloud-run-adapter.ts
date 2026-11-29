@@ -379,21 +379,27 @@ function loggingValue(value: string): string {
   return JSON.stringify(value);
 }
 
-// Cloud Run service templates can contain inline environment values even on read-only status calls.
-function serviceMetadataWithoutInlineEnv(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(serviceMetadataWithoutInlineEnv);
+// Cloud Run can echo inline environment values in templates and free-form diagnostics.
+function publicServiceMetadata(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(publicServiceMetadata);
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(
-    Object.entries(value).map(([key, child]) => {
-      if (key !== "env" || !Array.isArray(child)) return [key, serviceMetadataWithoutInlineEnv(child)];
-      return [
-        key,
-        child.map((entry: unknown) => {
-          if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
-          return Object.fromEntries(Object.entries(entry).filter(([field]) => field !== "value"));
-        })
-      ];
-    })
+    Object.entries(value)
+      .filter(([key]) => key !== "message" && key !== "details")
+      .map(([key, child]) => {
+        if (key === "error") {
+          const code = child && typeof child === "object" && "code" in child ? child.code : undefined;
+          return [key, typeof code === "number" ? { code } : {}];
+        }
+        if (key !== "env" || !Array.isArray(child)) return [key, publicServiceMetadata(child)];
+        return [
+          key,
+          child.map((entry: unknown) => {
+            if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+            return publicServiceMetadata(Object.fromEntries(Object.entries(entry).filter(([field]) => field !== "value")));
+          })
+        ];
+      })
   );
 }
 
@@ -620,7 +626,7 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
         const client = getClient();
         const serviceName = client.resource("services", spec.name);
         const create = await client.createService(spec.name, serviceBody(spec));
-        const operation = await client.waitOperation(create);
+        const operation = await client.waitOperation(create, "service");
         const status = serviceOperationStatus(operation);
         const service = status === "ready" ? await client.getService(serviceName) : isService(operation.response) ? operation.response : {};
         const url = serviceUrl(service, operation);
@@ -646,7 +652,7 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
           status,
           url,
           receipt,
-          metadata: { operation: serviceMetadataWithoutInlineEnv(operation), service: serviceMetadataWithoutInlineEnv(service) }
+          metadata: { operation: publicServiceMetadata(operation), service: publicServiceMetadata(service) }
         };
       },
       status: async (spec: ServiceStatusSpec, context: AdapterContext): Promise<ServiceStatusResult> => {
@@ -667,10 +673,10 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
                 notes: ["Cloud Run service status is read from the Admin API service resource."]
               },
               resource: { id: spec.id, name: service.name, status, url },
-              metadata: cloudRunReceiptMetadata(client, { service: serviceMetadataWithoutInlineEnv(service) })
+              metadata: cloudRunReceiptMetadata(client, { service: publicServiceMetadata(service) })
             })
           : undefined;
-        return { id: spec.id, provider, name: service.name, status, url, receipt, metadata: { service: serviceMetadataWithoutInlineEnv(service) } };
+        return { id: spec.id, provider, name: service.name, status, url, receipt, metadata: { service: publicServiceMetadata(service) } };
       },
       update: async (spec: UpdateServiceSpec, context: AdapterContext): Promise<ServiceDeployment> => {
         const startedAt = new Date();
@@ -681,7 +687,7 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
         const patch = await client.updateService(name, body, updateMask, {
           forceNewRevision: providerBoolean(spec.providerOptions, "forceNewRevision", true)
         });
-        const operation = await client.waitOperation(patch);
+        const operation = await client.waitOperation(patch, "service");
         const status = serviceOperationStatus(operation);
         const service = status === "ready" ? await client.getService(name) : isService(operation.response) ? operation.response : { name };
         const url = serviceUrl(service, operation);
@@ -704,7 +710,7 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
               resource: { id: spec.id, name, status, url },
               metadata: cloudRunReceiptMetadata(client, {
                 operation: operation.name,
-                operationResource: serviceMetadataWithoutInlineEnv(operation),
+                operationResource: publicServiceMetadata(operation),
                 updateMask,
                 revision
               })
@@ -717,7 +723,7 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
           status,
           url,
           receipt,
-          metadata: { operation: serviceMetadataWithoutInlineEnv(operation), service: serviceMetadataWithoutInlineEnv(service), updateMask, revision }
+          metadata: { operation: publicServiceMetadata(operation), service: publicServiceMetadata(service), updateMask, revision }
         };
       },
       rollback: async (spec: RollbackServiceSpec, context: AdapterContext): Promise<ServiceDeployment> => {
@@ -742,7 +748,7 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
           ["traffic"],
           { forceNewRevision: false }
         );
-        const operation = await client.waitOperation(patch);
+        const operation = await client.waitOperation(patch, "service");
         const status = serviceOperationStatus(operation);
         const updated = status === "ready" ? await client.getService(name) : isService(operation.response) ? operation.response : service;
         const url = serviceUrl(updated, operation);
@@ -757,7 +763,7 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
                 notes: ["Cloud Run service rollback is native traffic migration to an existing revision."]
               },
               resource: { id: spec.id, name, status, url },
-              metadata: cloudRunReceiptMetadata(client, { operation: operation.name, operationResource: serviceMetadataWithoutInlineEnv(operation), revision })
+              metadata: cloudRunReceiptMetadata(client, { operation: operation.name, operationResource: publicServiceMetadata(operation), revision })
             })
           : undefined;
         return {
@@ -767,7 +773,7 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
           status,
           url,
           receipt,
-          metadata: { operation: serviceMetadataWithoutInlineEnv(operation), service: serviceMetadataWithoutInlineEnv(updated), revision }
+          metadata: { operation: publicServiceMetadata(operation), service: publicServiceMetadata(updated), revision }
         };
       },
       delete: async (spec: DeleteServiceSpec, context: AdapterContext): Promise<DeletedService> => {
@@ -790,7 +796,7 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
           // reported only for a done operation without error; otherwise PendingOperationError.
           waited = await client.awaitOperation(operation, { operation: "service.delete", resource: locate(client, "service", name) });
           if (waited.error) {
-            throw new AdapterExecutionError(`Cloud Run service deletion failed: ${waited.error.message ?? "unknown error"}`, { operation: waited });
+            throw new AdapterExecutionError("Cloud Run service deletion failed.", { operation: publicServiceMetadata(waited) });
           }
         }
         const receipt = context.receipts
@@ -807,7 +813,7 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
                 ]
               },
               resource: { id: spec.id, name, status: "deleted" },
-              metadata: cloudRunReceiptMetadata(client, { operation: waited?.name, operationResource: serviceMetadataWithoutInlineEnv(waited) })
+              metadata: cloudRunReceiptMetadata(client, { operation: waited?.name, operationResource: publicServiceMetadata(waited) })
             })
           : undefined;
         return { id: spec.id, provider, name, status: "deleted", receipt };
