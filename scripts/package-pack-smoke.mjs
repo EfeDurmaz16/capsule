@@ -66,8 +66,8 @@ const packagesDir = join(root, "packages");
 const kib = 1024;
 // Packed tarball budgets are rounded up from current pnpm pack artifacts.
 const packedSizeBudgetBytes = {
-  "@capsule-sdk/azure": 11 * kib,
-  "@capsule-sdk/cloud-run": 16 * kib,
+  "@capsule-sdk/azure": 13 * kib,
+  "@capsule-sdk/cloud-run": 18 * kib,
   "@capsule-sdk/cloudflare": 11 * kib,
   "@capsule-sdk/daytona": 6 * kib,
   "@capsule-sdk/docker": 12 * kib,
@@ -253,6 +253,15 @@ function smokeCliBin(fixtureDir) {
   const report = JSON.parse(output);
   if (report.adapter !== "docker" || report.capabilities?.sandbox?.create !== "native" || report.capabilities?.job?.run !== "native") {
     throw new Error("Packed capsule CLI did not execute against the default Docker adapter capabilities.");
+  }
+  for (const [adapter, field] of [
+    ["cloud-run", "secretEnv"],
+    ["azure-container-apps", "ingress"]
+  ]) {
+    const schema = JSON.parse(run("pnpm", ["exec", "capsule", "service", "schema", "--adapter", adapter, "--json"], { cwd: fixtureDir }));
+    if (schema.additionalProperties !== false || !schema.properties?.[field] || schema.required?.join(",") !== "name,image") {
+      throw new Error(`Packed capsule CLI did not expose the ${adapter} service deployment schema.`);
+    }
   }
 }
 

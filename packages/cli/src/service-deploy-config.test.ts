@@ -118,6 +118,18 @@ globalThis.fetch = (input, init) => {
       AZURE_CONTAINERAPPS_ENVIRONMENT_ID:
         "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.App/managedEnvironments/env"
     };
+    await expect(invoke([...azureArgs, "--project-id", "other-project"], azureAuth)).rejects.toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining("--project-id is not used by azure-container-apps")
+    });
+    const ambientConfig = join(dir, "capsule.config.json");
+    await writeFile(ambientConfig, '{"adapter":"azure-container-apps"}');
+    await expect(invoke(["service", "deploy", "--config-file", "azure.json", "--json"], azureAuth)).rejects.toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining("Select a deploy configuration adapter")
+    });
+    await rm(ambientConfig);
+    expect(requests).toHaveLength(2);
     expect(JSON.parse((await invoke(azureArgs, azureAuth)).stdout)).toMatchObject({ status: "ready", name: "api" });
     expect(requests).toMatchObject([
       {

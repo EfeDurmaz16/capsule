@@ -145,7 +145,7 @@ capsule service schema --adapter cloud-run --json > cloud-run.schema.json
 capsule service schema --adapter azure-container-apps --json > azure.schema.json
 ```
 
-For Cloud Run, save this as `cloud-run.json`. Use an image that the project can pull. The port is the HTTP port inside the container. When using `secretEnv`, the Cloud Run service identity needs access to the referenced Secret Manager versions.
+For Cloud Run, save this as `cloud-run.json`. Use an image that the project can pull. The port is the HTTP port inside the container. When using `secretEnv`, the Cloud Run service identity needs access to the referenced Secret Manager versions. A variable name can appear in either `env` or `secretEnv`.
 
 ```json
 {
@@ -173,7 +173,7 @@ For Azure, save this as `azure.json`. `internal` limits ingress to the Container
 capsule service deploy --config-file azure.json --adapter azure-container-apps --json
 ```
 
-Set your normal provider credentials and target before deploying. See the [Cloud Run](real-provider-quickstarts.md#cloud-run) and [Azure](real-provider-quickstarts.md#azure-container-apps) quickstarts. A deploy may create billable resources. The CLI validates the selected file before any provider request. Use either a deployment file or the workload flags `--name`, `--image`, `--port`, and `--secret-env`. Target, policy, and receipt flags can accompany a file.
+Set your normal provider credentials and target before deploying. See the [Cloud Run](real-provider-quickstarts.md#cloud-run) and [Azure](real-provider-quickstarts.md#azure-container-apps) quickstarts. A deploy may create billable resources. The CLI validates the selected file before any provider request. Use either a deployment file or the workload flags `--name`, `--image`, `--port`, and `--secret-env`. Select the adapter explicitly. Its target flags and the shared policy and receipt flags can accompany a file.
 
 SDK consumers can import `CloudRunServiceDeployConfig`, `cloudRunServiceDeployConfigSchema`, and `parseCloudRunServiceDeployConfig` from `@capsule-sdk/cloud-run`. The Azure equivalents are `AzureServiceDeployConfig`, `azureServiceDeployConfigSchema`, and `parseAzureServiceDeployConfig` from `@capsule-sdk/azure`. Both parsers return a spec for `capsule.service.deploy`. The file profiles cover only the input fields in the two schemas. Use the existing SDK operation spec for additional supported options.
 

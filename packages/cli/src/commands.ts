@@ -1,6 +1,7 @@
 // One table drives parsing, help and shell completion. Every command lists the options it reads; any
 // other option, an unknown command or action, or an extra argument is a usage error before any work.
 import { parseArgs } from "node:util";
+import { serviceDeployProfile, serviceDeployProfileAdapters } from "./adapters.js";
 import { usageError } from "./contract.js";
 
 type Kind = "string" | "array" | "boolean" | "number";
@@ -493,6 +494,18 @@ export function parseCommandLine(argv: string[]): ParsedLine {
   if (parsed.command === "service" && action === "schema") {
     const unsupported = seen.find((name) => name !== "adapter" && !globalOptionSpecs[name]);
     if (unsupported) throw usageError(`capsule service schema does not take --${unsupported}.`, "unknown_option");
+  }
+  if (parsed.command === "service" && target.configFile !== undefined) {
+    if (action !== "deploy") throw usageError("--config-file requires service deploy.");
+    const profile = serviceDeployProfile(target.adapter);
+    if (!profile) {
+      throw usageError(`Select a deploy configuration adapter with --adapter. Supported adapters: ${serviceDeployProfileAdapters.join(", ")}.`);
+    }
+    const workload = seen.find((name) => ["name", "image", "port", "secret-env"].includes(name));
+    if (workload) throw usageError(`--config-file cannot be combined with --${workload}.`);
+    const allowed = ["adapter", "config-file", "policy-file", "receipt-file", ...profile.targetOptions];
+    const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
+    if (unsupported) throw usageError(`--${unsupported} is not used by ${String(target.adapter)} with --config-file.`);
   }
   const takesCommand = command.passthrough && (action === undefined || action === "run");
   if (parsed.passthrough.length > 0 && !takesCommand) {

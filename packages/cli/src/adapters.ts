@@ -30,23 +30,33 @@ export function isProviderAdapterName(value: string): value is ProviderAdapterNa
   return (providerAdapterNames as readonly string[]).includes(value);
 }
 
-export const serviceDeployProfileAdapters = ["cloud-run", "azure-container-apps"] as const;
-
 interface ServiceDeployProfile {
   schema: object;
   parse: (value: unknown) => DeployServiceSpec;
 }
 
-export async function loadServiceDeployProfile(adapter: string | undefined): Promise<ServiceDeployProfile | undefined> {
-  if (adapter === "cloud-run") {
-    const { cloudRunServiceDeployConfigSchema, parseCloudRunServiceDeployConfig } = await import("@capsule-sdk/cloud-run");
-    return { schema: cloudRunServiceDeployConfigSchema, parse: parseCloudRunServiceDeployConfig };
+const serviceDeployProfiles = {
+  "cloud-run": {
+    targetOptions: ["project-id", "location"],
+    async load(): Promise<ServiceDeployProfile> {
+      const { cloudRunServiceDeployConfigSchema, parseCloudRunServiceDeployConfig } = await import("@capsule-sdk/cloud-run");
+      return { schema: cloudRunServiceDeployConfigSchema, parse: parseCloudRunServiceDeployConfig };
+    }
+  },
+  "azure-container-apps": {
+    targetOptions: ["subscription-id", "resource-group", "location", "environment-id"],
+    async load(): Promise<ServiceDeployProfile> {
+      const { azureServiceDeployConfigSchema, parseAzureServiceDeployConfig } = await import("@capsule-sdk/azure");
+      return { schema: azureServiceDeployConfigSchema, parse: parseAzureServiceDeployConfig };
+    }
   }
-  if (adapter === "azure-container-apps") {
-    const { azureServiceDeployConfigSchema, parseAzureServiceDeployConfig } = await import("@capsule-sdk/azure");
-    return { schema: azureServiceDeployConfigSchema, parse: parseAzureServiceDeployConfig };
-  }
-  return undefined;
+};
+
+export const serviceDeployProfileAdapters = Object.keys(serviceDeployProfiles);
+
+export function serviceDeployProfile(adapter: unknown) {
+  if (typeof adapter !== "string" || !Object.hasOwn(serviceDeployProfiles, adapter)) return undefined;
+  return serviceDeployProfiles[adapter as keyof typeof serviceDeployProfiles];
 }
 
 // The CLI-relevant subset of parsed flags that adapter factories read.

@@ -83,8 +83,8 @@ import {
   dockerAvailableLazy,
   isProviderAdapterName,
   loadProviderAdapter,
-  loadServiceDeployProfile,
   providerAdapterNames,
+  serviceDeployProfile,
   serviceDeployProfileAdapters
 } from "./adapters.js";
 import { commandSpecs, globalOptionSpecs, helpText, optionSpecs, parseCommandLine } from "./commands.js";
@@ -2909,8 +2909,8 @@ function requireCapability(capsule: Capsule, adapter: string | undefined, path: 
 }
 
 async function requireServiceDeployProfile(adapter: string | undefined) {
-  const profile = await loadServiceDeployProfile(adapter);
-  if (profile) return profile;
+  const profile = serviceDeployProfile(adapter);
+  if (profile) return profile.load();
   throw usageError(`Select a deploy configuration adapter with --adapter. Supported adapters: ${serviceDeployProfileAdapters.join(", ")}.`);
 }
 
@@ -3250,10 +3250,6 @@ export async function main(argv: string[]): Promise<void> {
         throw usageError("service requires --adapter cloud-run, kubernetes, ecs, or azure-container-apps.", "missing_value");
       }
       if (parsed.configFile !== undefined) {
-        if (action !== "deploy") throw usageError("--config-file requires service deploy.");
-        if (parsed.name !== undefined || parsed.image !== undefined || parsed.port !== undefined || parsed.secretEnv !== undefined) {
-          throw usageError("--config-file cannot be combined with --name, --image, --port, or --secret-env.");
-        }
         const spec = await readServiceDeployConfig(parsed.configFile, parsed.adapter);
         const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
         requireCapability(capsule, parsed.adapter, "service.deploy");
