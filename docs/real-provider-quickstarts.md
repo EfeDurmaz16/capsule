@@ -46,6 +46,8 @@ Request cancellation: pass your web framework's request `AbortSignal` to `box.ex
 
 An in-flight abort stops the local Docker client. Capsule reports `UnknownOutcomeError` with the sandbox ID because the command may still be running. Cleanup has its own timeout and inherits no request signal. The signal applies only while waiting for the command response. Adapter support must be explicit, and Docker is the first adapter to opt in.
 
+The [Effect v4 backend example](../examples/effect-docker/README.md) uses the same SDK operations and waits for cleanup in an Effect finalizer.
+
 ## E2B
 
 Status badges: [credentials: E2B_API_KEY] [cost risk: cloud sandbox runtime] [capabilities: sandbox native] [cleanup: sandbox.destroy]
