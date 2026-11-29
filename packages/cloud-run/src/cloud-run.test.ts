@@ -310,44 +310,44 @@ describe("cloud-run adapter", () => {
     });
   });
 
-  it("deploys and updates native secret environment references without reading secret values", async () => {
-    const serviceName = "projects/proj/locations/us-central1/services/api";
-    const requests: Array<{ url: string; method: string; body: unknown }> = [];
-    const fetchFixture = (async (input, init) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-      requests.push({ url, method, body });
-      if (method === "GET") return response({ name: serviceName, uri: "https://api.example" });
-      return response({ name: "operations/service", done: true, response: { name: serviceName, ...body } });
-    }) as typeof fetch;
+  it("deploys native secret environment references without reading secret values", async () => {
+    const name = "projects/proj/locations/us-central1/services/api";
+    const image = "example/api:stable";
+    const env = { INLINE_CONFIG: "synthetic-inline-config" };
+    const providerOptions = {
+      secretEnv: { TOKEN: { secret: "projects/123456789/secrets/service-token", version: "active" } }
+    } satisfies CloudRunServiceProviderOptions;
+    const requestEnv = [
+      { name: "INLINE_CONFIG", value: env.INLINE_CONFIG },
+      { name: "TOKEN", valueSource: { secretKeyRef: providerOptions.secretEnv.TOKEN } }
+    ];
+    const service = { name, uri: "https://api.example", template: { containers: [{ image, env: requestEnv }] } };
+    const urls: URL[] = [];
     const capsule = new Capsule({
-      adapter: cloudRun({ projectId: "proj", location: "us-central1", accessToken: "test-token", fetch: fetchFixture }),
+      adapter: cloudRun({
+        projectId: "proj",
+        location: "us-central1",
+        accessToken: "test-token",
+        fetch: async (input, init) => {
+          urls.push(new URL(String(input)));
+          if (init?.method === "GET") return response(service);
+          expect(init?.method).toBe("POST");
+          expect(JSON.parse(String(init?.body))).toMatchObject({ template: service.template });
+          return response({ name: "operations/service", done: true, response: service });
+        }
+      }),
       policy: { secrets: { allowed: ["TOKEN", "INLINE_CONFIG"] } },
       receipts: true
     });
-    const providerOptions: CloudRunServiceProviderOptions = {
-      secretEnv: { TOKEN: { secret: "projects/123456789/secrets/service-token", version: "active" } }
-    };
-    const image = "example/api:stable";
-    const env = { INLINE_CONFIG: "synthetic-inline-config" };
-    const serviceEnv = [
-      { name: "INLINE_CONFIG", value: env.INLINE_CONFIG },
-      { name: "TOKEN", valueSource: { secretKeyRef: providerOptions.secretEnv?.TOKEN } }
-    ];
     const deployed = await capsule.service.deploy({ name: "api", image, env, providerOptions });
-    const updated = await capsule.service.update({ id: "api", image, env, providerOptions });
-    await capsule.service.update({ id: "api", image, providerOptions: { secretEnv: {} } });
-    const mutations = requests.filter(({ method }) => method !== "GET");
 
-    expect(mutations.map(({ method }) => method)).toEqual(["POST", "PATCH", "PATCH"]);
-    for (const { body } of mutations.slice(0, 2)) expect(body).toMatchObject({ template: { containers: [{ image, env: serviceEnv }] } });
-    expect(mutations[2]?.body).toMatchObject({ template: { containers: [{ image, env: [] }] } });
-    expect(new URL(mutations[1]!.url).searchParams.get("updateMask")).toBe("template.containers");
-    expect(requests.every(({ url }) => new URL(url).hostname === "run.googleapis.com")).toBe(true);
-    expect(JSON.stringify([deployed, updated])).not.toContain(env.INLINE_CONFIG);
-    expect(updated.metadata?.operation).toMatchObject({
-      response: { template: { containers: [{ env: [{ name: "INLINE_CONFIG" }, serviceEnv[1]] }] } }
+    expect(urls.map(({ hostname, pathname }) => [hostname, pathname])).toEqual([
+      ["run.googleapis.com", "/v2/projects/proj/locations/us-central1/services"],
+      ["run.googleapis.com", `/v2/${name}`]
+    ]);
+    expect(JSON.stringify(deployed)).not.toContain(env.INLINE_CONFIG);
+    expect(deployed.metadata?.service).toMatchObject({
+      template: { containers: [{ env: [{ name: "INLINE_CONFIG" }, requestEnv[1]] }] }
     });
   });
 
@@ -368,7 +368,9 @@ describe("cloud-run adapter", () => {
     await expect(
       capsule.service.deploy({ ...spec, providerOptions: { secretEnv: { SAFE: { secret: "service-token", value: "invalid-fixture" } } } })
     ).rejects.toThrow("explicit version");
-    await expect(capsule.service.update({ id: "api", providerOptions: { secretEnv: { SAFE: secretRef } } })).rejects.toThrow("requires image");
+    await expect(capsule.service.update({ id: "api", image: spec.image, providerOptions: { secretEnv: { SAFE: secretRef } } })).rejects.toThrow(
+      "secretEnv is supported only by service.deploy"
+    );
   });
 
   it("maps Cloud Run service status to ready, deploying, and failed states", async () => {

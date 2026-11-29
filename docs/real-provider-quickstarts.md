@@ -270,7 +270,7 @@ console.log(job.status, job.receipt);
 
 ### Deploy a service with Secret Manager references
 
-Grant the Cloud Run service's runtime identity `roles/secretmanager.secretAccessor` on each referenced secret. Give Capsule the secret name and version. Cloud Run resolves the value at instance startup. Pin a numeric version for repeatable deploys. For a secret in a different project, use `projects/PROJECT/secrets/SECRET` as the name.
+Cloud Run uses the project's Compute Engine default service account as its runtime identity for this create path. That identity needs `roles/secretmanager.secretAccessor` on each referenced secret. Use Cloud Run tooling if the service needs a dedicated runtime identity. Give Capsule the secret name and version. Cloud Run resolves the value at instance startup. Pin a numeric version for repeatable deploys. For a secret in a different project, use `projects/PROJECT/secrets/SECRET` as the name.
 
 ```ts
 import type { CloudRunServiceProviderOptions } from "@capsule-sdk/cloud-run";
@@ -289,9 +289,11 @@ capsule service deploy --adapter cloud-run --name capsule-api \
   --secret-env API_TOKEN=api-token:3 --json
 ```
 
-Repeat `--secret-env` for multiple variables. With the SDK, call `capsule.service.update({ id, image, env, providerOptions })` to change the references. Cloud Run replaces the container template for container updates, so send the complete desired environment, ports, resource limits and health check when those settings are in use. To remove every reference, send `secretEnv: {}` with the image and any plaintext environment variables you want to keep. A variable can appear in either `env` or `secretEnv` once. If a Capsule policy sets `secrets.allowed`, it also checks the names of secret-backed variables.
+Repeat `--secret-env` for multiple variables. A variable name can appear once across `env` and `secretEnv`. If a Capsule policy sets `secrets.allowed`, it also checks the names of secret-backed variables.
 
-[Cloud Run secret configuration and permissions](https://docs.cloud.google.com/run/docs/configuring/services/secrets)
+`secretEnv` applies to new services. Use Cloud Run tooling to update container settings on a service with secret references. Capsule's current container update replaces the container list, including environment settings.
+
+[Cloud Run secret configuration and permissions](https://docs.cloud.google.com/run/docs/configuring/services/secrets) · [Cloud Run service identities](https://docs.cloud.google.com/run/docs/securing/service-identity)
 
 Credentials: `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_APPLICATION_CREDENTIALS_JSON`, `GOOGLE_OAUTH_ACCESS_TOKEN`, or an authenticated ADC environment; plus project and location.
 

@@ -39,7 +39,7 @@ const adapterDefinitions = [
     displayName: "Cloud Run",
     packageDir: "cloud-run",
     notes:
-      "Cloud Run Jobs and Services are implemented via Admin API v2; services support native Secret Manager environment references, service update uses `services.patch` with `forceNewRevision`, rollback migrates traffic to an explicit or selected previous revision, job/service logs use Cloud Logging `entries:list`; delete reports deleted only after the operation completes, otherwise `PendingOperationError`; command healthchecks are rejected; IAM/public access and preview orchestration are not faked."
+      "Cloud Run Jobs and Services are implemented via Admin API v2; service creation supports native Secret Manager environment references, service update uses `services.patch` with `forceNewRevision`, rollback migrates traffic to an explicit or selected previous revision, job/service logs use Cloud Logging `entries:list`; delete reports deleted only after the operation completes, otherwise `PendingOperationError`; command healthchecks are rejected; IAM/public access and preview orchestration are not faked."
   },
   {
     displayName: "Cloudflare Workers",

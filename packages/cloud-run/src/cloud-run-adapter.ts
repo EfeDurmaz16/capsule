@@ -55,10 +55,9 @@ const loggingApiVersion = "logging.googleapis.com/v2";
 /** A Secret Manager identifier and exact version or version alias. */
 export type CloudRunSecretReference = { secret: string; version: string };
 
-/** Provider-specific options for Cloud Run service deployment and revision updates. */
+/** Provider-specific options for Cloud Run service deployment. */
 export type CloudRunServiceProviderOptions = {
   secretEnv?: Record<string, CloudRunSecretReference>;
-  forceNewRevision?: boolean;
 };
 
 type CloudRunSecretEnvEntry = { name: string; valueSource: { secretKeyRef: CloudRunSecretReference } };
@@ -131,7 +130,7 @@ function env(env?: Record<string, string>): Array<{ name: string; value: string 
   return Object.entries(env ?? {}).map(([name, value]) => ({ name, value }));
 }
 
-function serviceSecretEnv(spec: DeployServiceSpec | UpdateServiceSpec): CloudRunSecretEnvEntry[] | undefined {
+function serviceSecretEnv(spec: DeployServiceSpec): CloudRunSecretEnvEntry[] | undefined {
   const entries = spec.providerOptions?.secretEnv;
   if (entries === undefined) return undefined;
   if (!entries || typeof entries !== "object" || Array.isArray(entries)) {
@@ -247,17 +246,18 @@ function serviceBody(spec: DeployServiceSpec, references: CloudRunSecretEnvEntry
   };
 }
 
-function serviceUpdateBody(
-  name: string,
-  spec: UpdateServiceSpec,
-  references: CloudRunSecretEnvEntry[] | undefined
-): { body: Record<string, unknown>; updateMask: string[] } {
+function serviceUpdateBody(name: string, spec: UpdateServiceSpec): { body: Record<string, unknown>; updateMask: string[] } {
+  if (spec.providerOptions?.secretEnv !== undefined) {
+    throw new AdapterExecutionError(
+      "Cloud Run providerOptions.secretEnv is supported only by service.deploy. Use Cloud Run tooling to update existing references."
+    );
+  }
   if (spec.source) {
     throw new AdapterExecutionError("Cloud Run service.update from source is not implemented. Provide an image for revision updates.");
   }
   rejectCommandHealthcheck(spec, "service.update");
   const limits = resources(spec.resources);
-  const hasContainerUpdate = Boolean(spec.image ?? spec.env ?? references ?? spec.resources ?? spec.ports ?? spec.healthcheck);
+  const hasContainerUpdate = Boolean(spec.image ?? spec.env ?? spec.resources ?? spec.ports ?? spec.healthcheck);
   if (hasContainerUpdate && !spec.image) {
     throw new AdapterExecutionError(
       "Cloud Run service.update requires image when updating container fields so Capsule does not overwrite the existing container with a partial template."
@@ -280,7 +280,7 @@ function serviceUpdateBody(
             containers: [
               {
                 ...(spec.image ? { image: spec.image } : {}),
-                ...(spec.env || references ? { env: [...env(spec.env), ...(references ?? [])] } : {}),
+                ...(spec.env ? { env: env(spec.env) } : {}),
                 ...(limits ? { resources: { limits } } : {}),
                 ...(spec.ports?.[0] ? { ports: [{ containerPort: spec.ports[0].port, name: spec.ports[0].protocol === "tcp" ? "tcp1" : "http1" }] } : {}),
                 ...(spec.healthcheck?.path ? { startupProbe: { httpGet: { path: spec.healthcheck.path } } } : {})
@@ -294,7 +294,7 @@ function serviceUpdateBody(
 
   if (updateMask.length === 0) {
     throw new AdapterExecutionError(
-      "Cloud Run service.update requires at least one supported change: labels, image, env, secretEnv, resources, ports, healthcheck, or scale."
+      "Cloud Run service.update requires at least one supported change: labels, image, env, resources, ports, healthcheck, or scale."
     );
   }
 
@@ -732,11 +732,10 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
       },
       update: async (spec: UpdateServiceSpec, context: AdapterContext): Promise<ServiceDeployment> => {
         const startedAt = new Date();
-        const references = serviceSecretEnv(spec);
-        const policy = context.evaluatePolicy({ env: serviceEnvForPolicy(spec.env, references) });
+        const policy = context.evaluatePolicy({ env: spec.env });
         const client = getClient();
         const name = serviceName(client, spec.id);
-        const { body, updateMask } = serviceUpdateBody(name, spec, references);
+        const { body, updateMask } = serviceUpdateBody(name, spec);
         const patch = await client.updateService(name, body, updateMask, {
           forceNewRevision: providerBoolean(spec.providerOptions, "forceNewRevision", true)
         });
