@@ -1,8 +1,10 @@
 import { generateKeyPairSync, sign as signWithKey } from "node:crypto";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createReceipt, explainPolicy } from "@capsule-sdk/core";
+import { createReceipt, explainPolicy, type ServiceStatusResult } from "@capsule-sdk/core";
 import { describe, expect, test, vi } from "vitest";
 import {
   applyCapsuleConfig,
@@ -319,6 +321,70 @@ describe("CLI capability explanations", () => {
   test("compares qualified cloud adapters using their existing service identities", async () => {
     const legacy = await compareProviderCapabilities("ecs", "cloud-run");
     expect(await compareProviderCapabilities("aws.ecs", "gcp.cloud-run")).toEqual(legacy);
+  });
+
+  test("queries the same ECS service and applies the same policy through both adapter spellings", async () => {
+    const serviceArn = "arn:aws:ecs:eu-west-1:000000000000:service/demo/api";
+    const calls: { target: string | string[] | undefined; input: unknown }[] = [];
+    const server = createServer(async (request, response) => {
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      calls.push({ target: request.headers["x-amz-target"], input: JSON.parse(body) });
+      response.setHeader("content-type", "application/x-amz-json-1.1");
+      response.end(JSON.stringify({ services: [{ serviceArn, serviceName: "api", status: "ACTIVE", desiredCount: 1, runningCount: 1 }] }));
+    });
+    const dir = await mkdtemp(join(tmpdir(), "capsule-ecs-namespace-"));
+    const output = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("ECS loopback server has no TCP listener");
+      vi.stubEnv("AWS_ENDPOINT_URL_ECS", `http://127.0.0.1:${address.port}`);
+      vi.stubEnv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "false");
+      vi.stubEnv("AWS_PROFILE", undefined);
+      vi.stubEnv("AWS_ACCESS_KEY_ID", "loopback-key");
+      vi.stubEnv("AWS_SECRET_ACCESS_KEY", "loopback-secret");
+      vi.stubEnv("AWS_SESSION_TOKEN", undefined);
+      const policyFile = join(dir, "capsule.policy.json");
+      const policy = { approvals: { required: true, reason: "protect deployments" } };
+      await writeFile(policyFile, JSON.stringify(policy));
+      const flags = [
+        "--region",
+        "eu-west-1",
+        "--cluster",
+        "demo",
+        "--task-definition",
+        "api:1",
+        "--container-name",
+        "main",
+        "--id",
+        "api",
+        "--policy-file",
+        policyFile,
+        "--json"
+      ];
+      const results = [];
+      for (const adapter of ["ecs", "aws.ecs"]) {
+        await main(["service", "status", "--adapter", adapter, ...flags]);
+        const { receipt, ...status } = JSON.parse(String(output.mock.lastCall?.[0])) as ServiceStatusResult;
+        expect(receipt).toMatchObject({ provider: "ecs", adapter: "ecs", type: "service.status", policy: { decision: "allowed", applied: policy } });
+        results.push(status);
+      }
+      expect(results[0]).toMatchObject({ id: serviceArn, name: "api", provider: "ecs", status: "ready" });
+      expect(results[1]).toEqual(results[0]);
+      const expectedCall = { target: "AmazonEC2ContainerServiceV20141113.DescribeServices", input: { cluster: "demo", services: ["api"] } };
+      expect(calls).toEqual([expectedCall, expectedCall]);
+    } finally {
+      output.mockRestore();
+      vi.unstubAllEnvs();
+      if (server.listening) {
+        const closed = once(server, "close");
+        server.close();
+        await closed;
+      }
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   test.each(["bash", "zsh", "fish"] as const)("%s completes executable qualified adapters", (shell) => {
