@@ -180,4 +180,13 @@ test("capsule service deploy: a second ECS CLI process recovers the first create
   assert.equal(f.services.size, 1);
   assert.equal(f.creates(), 1);
   assert.doesNotMatch(recovered.stdout + recovered.stderr, /CAPSULEFIXTURE|local-fixture-only/);
+
+  f.services.clear();
+  const unresolved = await f.run().closed;
+  assert.equal(unresolved.code, 1, unresolved.stderr);
+  assert.equal(unresolved.stdout, "");
+  // Node 22 can print the SQLite ExperimentalWarning before the JSON failure.
+  const error = JSON.parse(unresolved.stderr.trimEnd().split("\n").at(-1));
+  assert.match(error.message, /Deployment is unresolved/);
+  assert.equal(f.creates(), 1);
 });

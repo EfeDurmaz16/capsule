@@ -166,6 +166,8 @@ capsule service deploy --adapter cloud-run --project-id "$GOOGLE_CLOUD_PROJECT" 
 
 Keep the state in a private, persistent directory and use a stable identifier without secrets as the key. To resume after an interruption, repeat the same command with the same working directory or absolute state path, provider configuration and deployment arguments. A successful response has the usual deployment JSON, with the observed service ID, status and revision. If the status is `deploying`, repeat the command to check progress. If Capsule reports `Deployment is unresolved`, it could not yet confirm the service. Preserve the state and retry the same command. Replaying an existing intent checks ownership and does not submit a second create.
 
+Node versions that mark SQLite experimental can print a runtime warning on stderr with `--json`. For automation that requires a single stderr line, use a Node version that loads SQLite without this warning, such as Node 24.19.
+
 Deploy without these options to use ordinary provider behavior. The recovery command is for create and resume. Use a separate rollout procedure for updates. See the [local interruption example](../examples/dual-deploy/README.md) for Cloud Run and ECS recovery tests.
 
 ## gc
