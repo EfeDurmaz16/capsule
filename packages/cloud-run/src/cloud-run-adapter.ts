@@ -52,6 +52,17 @@ const adapterVersion = "0.1.1";
 const providerApiVersion = "run.googleapis.com/v2";
 const loggingApiVersion = "logging.googleapis.com/v2";
 
+/** A Secret Manager identifier and exact version or version alias. */
+export type CloudRunSecretReference = { secret: string; version: string };
+
+/** Provider-specific options for Cloud Run service deployment and revision updates. */
+export type CloudRunServiceProviderOptions = {
+  secretEnv?: Record<string, CloudRunSecretReference>;
+  forceNewRevision?: boolean;
+};
+
+type CloudRunSecretEnvEntry = { name: string; valueSource: { secretKeyRef: CloudRunSecretReference } };
+
 export const cloudRunCapabilities: CapabilityMap = {
   sandbox: {
     create: "unsupported",
@@ -81,7 +92,7 @@ export const cloudRunCapabilities: CapabilityMap = {
     scale: "native",
     rollback: "native",
     healthcheck: "experimental",
-    secrets: "unsupported"
+    secrets: "native"
   },
   edge: {
     deploy: "unsupported",
@@ -120,6 +131,43 @@ function env(env?: Record<string, string>): Array<{ name: string; value: string 
   return Object.entries(env ?? {}).map(([name, value]) => ({ name, value }));
 }
 
+function serviceSecretEnv(spec: DeployServiceSpec | UpdateServiceSpec): CloudRunSecretEnvEntry[] | undefined {
+  const entries = spec.providerOptions?.secretEnv;
+  if (entries === undefined) return undefined;
+  if (!entries || typeof entries !== "object" || Array.isArray(entries)) {
+    throw new AdapterExecutionError("Cloud Run providerOptions.secretEnv must be a map of environment names to secret references.");
+  }
+  return Object.entries(entries).map(([name, ref]) => {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      throw new AdapterExecutionError("Cloud Run secret environment variable names must be valid identifiers.");
+    }
+    if (Object.hasOwn(spec.env ?? {}, name)) {
+      throw new AdapterExecutionError("A Cloud Run variable cannot be set in both env and providerOptions.secretEnv.");
+    }
+    if (
+      !ref ||
+      typeof ref !== "object" ||
+      Array.isArray(ref) ||
+      Object.keys(ref).length !== 2 ||
+      !Object.hasOwn(ref, "secret") ||
+      !Object.hasOwn(ref, "version") ||
+      typeof ref.secret !== "string" ||
+      !/^(?:projects\/[A-Za-z0-9_.:-]+\/secrets\/)?[A-Za-z0-9_-]{1,255}$/.test(ref.secret) ||
+      typeof ref.version !== "string" ||
+      !/^(?:[1-9][0-9]*|[A-Za-z][A-Za-z0-9_-]{0,62})$/.test(ref.version)
+    ) {
+      throw new AdapterExecutionError("A Cloud Run secret reference needs a Secret Manager name and an explicit version number or alias.");
+    }
+    return { name, valueSource: { secretKeyRef: { secret: ref.secret, version: ref.version } } };
+  });
+}
+
+function serviceEnvForPolicy(envVars: Record<string, string> | undefined, references: CloudRunSecretEnvEntry[] | undefined) {
+  if (!references?.length) return envVars;
+  // Apply the same environment-name allowlist without fetching or inspecting any secret value.
+  return { ...envVars, ...Object.fromEntries(references.map(({ name }) => [name, ""])) };
+}
+
 function resources(resources?: { cpu?: number; memoryMb?: number }): Record<string, string> | undefined {
   const limits: Record<string, string> = {};
   if (resources?.cpu !== undefined) limits.cpu = String(resources.cpu);
@@ -140,11 +188,16 @@ function labelsWithOperationTag(
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
-function container(image: string, command: string[] | string | undefined, envVars: Record<string, string> | undefined, limits?: Record<string, string>) {
+function container(
+  image: string,
+  command: string[] | string | undefined,
+  envVars: Array<{ name: string; value: string } | CloudRunSecretEnvEntry>,
+  limits?: Record<string, string>
+) {
   return {
     image,
     ...normalizeCommand(command),
-    env: env(envVars),
+    env: envVars,
     ...(limits ? { resources: { limits } } : {})
   };
 }
@@ -155,7 +208,7 @@ function jobBody(spec: RunJobSpec) {
     template: {
       template: {
         timeout: timeout(spec.timeoutMs),
-        containers: [container(spec.image, spec.command, spec.env, resources(spec.resources))]
+        containers: [container(spec.image, spec.command, env(spec.env), resources(spec.resources))]
       }
     }
   };
@@ -171,7 +224,7 @@ function rejectCommandHealthcheck(spec: { healthcheck?: { command?: string[] | s
   }
 }
 
-function serviceBody(spec: DeployServiceSpec) {
+function serviceBody(spec: DeployServiceSpec, references: CloudRunSecretEnvEntry[] | undefined) {
   if (!spec.image) {
     throw new AdapterExecutionError("Cloud Run service.deploy requires spec.image. Source deploy is not implemented.");
   }
@@ -185,7 +238,7 @@ function serviceBody(spec: DeployServiceSpec) {
       },
       containers: [
         {
-          ...container(spec.image, undefined, spec.env, resources(spec.resources)),
+          ...container(spec.image, undefined, [...env(spec.env), ...(references ?? [])], resources(spec.resources)),
           ports: spec.ports?.[0] ? [{ containerPort: spec.ports[0].port, name: spec.ports[0].protocol === "tcp" ? "tcp1" : "http1" }] : undefined,
           startupProbe: spec.healthcheck?.path ? { httpGet: { path: spec.healthcheck.path } } : undefined
         }
@@ -194,13 +247,17 @@ function serviceBody(spec: DeployServiceSpec) {
   };
 }
 
-function serviceUpdateBody(name: string, spec: UpdateServiceSpec): { body: Record<string, unknown>; updateMask: string[] } {
+function serviceUpdateBody(
+  name: string,
+  spec: UpdateServiceSpec,
+  references: CloudRunSecretEnvEntry[] | undefined
+): { body: Record<string, unknown>; updateMask: string[] } {
   if (spec.source) {
     throw new AdapterExecutionError("Cloud Run service.update from source is not implemented. Provide an image for revision updates.");
   }
   rejectCommandHealthcheck(spec, "service.update");
   const limits = resources(spec.resources);
-  const hasContainerUpdate = Boolean(spec.image ?? spec.env ?? spec.resources ?? spec.ports ?? spec.healthcheck);
+  const hasContainerUpdate = Boolean(spec.image ?? spec.env ?? references ?? spec.resources ?? spec.ports ?? spec.healthcheck);
   if (hasContainerUpdate && !spec.image) {
     throw new AdapterExecutionError(
       "Cloud Run service.update requires image when updating container fields so Capsule does not overwrite the existing container with a partial template."
@@ -223,7 +280,7 @@ function serviceUpdateBody(name: string, spec: UpdateServiceSpec): { body: Recor
             containers: [
               {
                 ...(spec.image ? { image: spec.image } : {}),
-                ...(spec.env ? { env: env(spec.env) } : {}),
+                ...(spec.env || references ? { env: [...env(spec.env), ...(references ?? [])] } : {}),
                 ...(limits ? { resources: { limits } } : {}),
                 ...(spec.ports?.[0] ? { ports: [{ containerPort: spec.ports[0].port, name: spec.ports[0].protocol === "tcp" ? "tcp1" : "http1" }] } : {}),
                 ...(spec.healthcheck?.path ? { startupProbe: { httpGet: { path: spec.healthcheck.path } } } : {})
@@ -237,7 +294,7 @@ function serviceUpdateBody(name: string, spec: UpdateServiceSpec): { body: Recor
 
   if (updateMask.length === 0) {
     throw new AdapterExecutionError(
-      "Cloud Run service.update requires at least one supported change: labels, image, env, resources, ports, healthcheck, or scale."
+      "Cloud Run service.update requires at least one supported change: labels, image, env, secretEnv, resources, ports, healthcheck, or scale."
     );
   }
 
@@ -616,10 +673,11 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
     service: {
       deploy: async (spec: DeployServiceSpec, context: AdapterContext): Promise<ServiceDeployment> => {
         const startedAt = new Date();
-        const policy = context.evaluatePolicy({ env: spec.env });
+        const references = serviceSecretEnv(spec);
+        const policy = context.evaluatePolicy({ env: serviceEnvForPolicy(spec.env, references) });
         const client = getClient();
         const serviceName = client.resource("services", spec.name);
-        const create = await client.createService(spec.name, serviceBody(spec));
+        const create = await client.createService(spec.name, serviceBody(spec, references));
         const operation = await client.waitOperation(create);
         const status = serviceOperationStatus(operation);
         const service = status === "ready" ? await client.getService(serviceName) : isService(operation.response) ? operation.response : {};
@@ -674,10 +732,11 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
       },
       update: async (spec: UpdateServiceSpec, context: AdapterContext): Promise<ServiceDeployment> => {
         const startedAt = new Date();
-        const policy = context.evaluatePolicy({ env: spec.env });
+        const references = serviceSecretEnv(spec);
+        const policy = context.evaluatePolicy({ env: serviceEnvForPolicy(spec.env, references) });
         const client = getClient();
         const name = serviceName(client, spec.id);
-        const { body, updateMask } = serviceUpdateBody(name, spec);
+        const { body, updateMask } = serviceUpdateBody(name, spec, references);
         const patch = await client.updateService(name, body, updateMask, {
           forceNewRevision: providerBoolean(spec.providerOptions, "forceNewRevision", true)
         });

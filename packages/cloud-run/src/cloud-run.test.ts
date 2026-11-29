@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { AdapterExecutionError, Capsule, runAdapterContract } from "@capsule-sdk/core";
-import { CloudRunClient, cloudRun, cloudRunCapabilities } from "./index.js";
+import { AdapterExecutionError, Capsule, PolicyViolationError, runAdapterContract } from "@capsule-sdk/core";
+import { CloudRunClient, cloudRun, cloudRunCapabilities, type CloudRunServiceProviderOptions } from "./index.js";
 
 function response(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -17,6 +17,7 @@ describe("cloud-run adapter", () => {
     expect(cloudRunCapabilities.job?.cancel).toBe("native");
     expect(cloudRunCapabilities.job?.logs).toBe("native");
     expect(cloudRunCapabilities.service?.deploy).toBe("native");
+    expect(cloudRunCapabilities.service?.secrets).toBe("native");
     expect(cloudRunCapabilities.service?.update).toBe("native");
     expect(cloudRunCapabilities.service?.status).toBe("native");
     expect(cloudRunCapabilities.service?.delete).toBe("native");
@@ -307,6 +308,67 @@ describe("cloud-run adapter", () => {
     expect(JSON.parse(String(calls[0]?.init.body))).toMatchObject({
       template: { scaling: { minInstanceCount: 0, maxInstanceCount: 3 } }
     });
+  });
+
+  it("deploys and updates native secret environment references without reading secret values", async () => {
+    const serviceName = "projects/proj/locations/us-central1/services/api";
+    const requests: Array<{ url: string; method: string; body: unknown }> = [];
+    const fetchFixture = (async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({ url, method, body });
+      if (method === "GET") return response({ name: serviceName, uri: "https://api.example" });
+      return response({ name: "operations/service", done: true, response: { name: serviceName, ...body } });
+    }) as typeof fetch;
+    const capsule = new Capsule({
+      adapter: cloudRun({ projectId: "proj", location: "us-central1", accessToken: "test-token", fetch: fetchFixture }),
+      policy: { secrets: { allowed: ["TOKEN", "INLINE_CONFIG"] } },
+      receipts: true
+    });
+    const providerOptions: CloudRunServiceProviderOptions = {
+      secretEnv: { TOKEN: { secret: "projects/123456789/secrets/service-token", version: "active" } }
+    };
+    const image = "example/api:stable";
+    const env = { INLINE_CONFIG: "synthetic-inline-config" };
+    const serviceEnv = [
+      { name: "INLINE_CONFIG", value: env.INLINE_CONFIG },
+      { name: "TOKEN", valueSource: { secretKeyRef: providerOptions.secretEnv?.TOKEN } }
+    ];
+    const deployed = await capsule.service.deploy({ name: "api", image, env, providerOptions });
+    const updated = await capsule.service.update({ id: "api", image, env, providerOptions });
+    await capsule.service.update({ id: "api", image, providerOptions: { secretEnv: {} } });
+    const mutations = requests.filter(({ method }) => method !== "GET");
+
+    expect(mutations.map(({ method }) => method)).toEqual(["POST", "PATCH", "PATCH"]);
+    for (const { body } of mutations.slice(0, 2)) expect(body).toMatchObject({ template: { containers: [{ image, env: serviceEnv }] } });
+    expect(mutations[2]?.body).toMatchObject({ template: { containers: [{ image, env: [] }] } });
+    expect(new URL(mutations[1]!.url).searchParams.get("updateMask")).toBe("template.containers");
+    expect(requests.every(({ url }) => new URL(url).hostname === "run.googleapis.com")).toBe(true);
+    expect(JSON.stringify([deployed, updated])).not.toContain(env.INLINE_CONFIG);
+    expect(updated.metadata?.operation).toMatchObject({
+      response: { template: { containers: [{ env: [{ name: "INLINE_CONFIG" }, serviceEnv[1]] }] } }
+    });
+  });
+
+  it("rejects malformed or disallowed secret environment names before a provider request", async () => {
+    const fetchFixture = (async () => {
+      throw new Error("Unexpected Cloud Run request");
+    }) as typeof fetch;
+    const capsule = new Capsule({
+      adapter: cloudRun({ projectId: "proj", location: "us-central1", accessToken: "test-token", fetch: fetchFixture }),
+      policy: { secrets: { allowed: ["SAFE"] } }
+    });
+    const spec = { name: "api", image: "example/api:stable" };
+    const secretRef = { secret: "service-token", version: "2" };
+    await expect(capsule.service.deploy({ ...spec, providerOptions: { secretEnv: { DENIED: secretRef } } })).rejects.toBeInstanceOf(PolicyViolationError);
+    await expect(capsule.service.deploy({ ...spec, env: { SAFE: "config" }, providerOptions: { secretEnv: { SAFE: secretRef } } })).rejects.toThrow(
+      "both env and providerOptions.secretEnv"
+    );
+    await expect(
+      capsule.service.deploy({ ...spec, providerOptions: { secretEnv: { SAFE: { secret: "service-token", value: "invalid-fixture" } } } })
+    ).rejects.toThrow("explicit version");
+    await expect(capsule.service.update({ id: "api", providerOptions: { secretEnv: { SAFE: secretRef } } })).rejects.toThrow("requires image");
   });
 
   it("maps Cloud Run service status to ready, deploying, and failed states", async () => {

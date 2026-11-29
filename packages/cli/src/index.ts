@@ -76,6 +76,7 @@ import {
   type PreviewResourceKind,
   type PreviewResourceRecord
 } from "@capsule-sdk/preview";
+import type { CloudRunServiceProviderOptions } from "@capsule-sdk/cloud-run";
 import { presetCatalog, type PresetCatalogEntry } from "@capsule-sdk/presets";
 import { jsonlReceiptStore } from "@capsule-sdk/store-jsonl";
 import { dockerAvailableLazy, isProviderAdapterName, loadProviderAdapter, providerAdapterNames } from "./adapters.js";
@@ -93,6 +94,22 @@ import {
   type ModeFlags,
   type Modes
 } from "./contract.js";
+
+function cloudRunSecretEnvironment(values: string[] | undefined): CloudRunServiceProviderOptions | undefined {
+  if (!values?.length) return undefined;
+  const references = new Map<string, { secret: string; version: string }>();
+  for (const value of values) {
+    const assignment = value.indexOf("=");
+    const separator = value.lastIndexOf(":");
+    if (assignment <= 0 || separator <= assignment + 1 || separator === value.length - 1) {
+      throw usageError("--secret-env expects NAME=SECRET:VERSION, with a Secret Manager identifier and version.", "invalid_arguments");
+    }
+    const name = value.slice(0, assignment);
+    if (references.has(name)) throw usageError("--secret-env cannot repeat an environment name.", "invalid_arguments");
+    references.set(name, { secret: value.slice(assignment + 1, separator), version: value.slice(separator + 1) });
+  }
+  return { secretEnv: Object.fromEntries(references) };
+}
 
 interface ParsedArgs {
   command?: string;
@@ -124,6 +141,7 @@ interface ParsedArgs {
   workersDevSubdomain?: string;
   zoneId?: string;
   routes?: string[];
+  secretEnv?: string[];
   projectId?: string;
   location?: string;
   projectName?: string;
@@ -3195,6 +3213,10 @@ export async function main(argv: string[]): Promise<void> {
       if (parsed.adapter !== "cloud-run" && parsed.adapter !== "kubernetes" && parsed.adapter !== "ecs" && parsed.adapter !== "azure-container-apps") {
         throw usageError("service requires --adapter cloud-run, kubernetes, ecs, or azure-container-apps.", "missing_value");
       }
+      if (parsed.secretEnv && (action !== "deploy" || parsed.adapter !== "cloud-run")) {
+        throw usageError("--secret-env requires service deploy --adapter cloud-run.", "invalid_arguments");
+      }
+      const providerOptions = cloudRunSecretEnvironment(parsed.secretEnv);
       const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
       if (action === "status") {
         const id = parsed.id ?? parsed.name ?? parsed.rest[1];
@@ -3225,7 +3247,8 @@ export async function main(argv: string[]): Promise<void> {
       const deployment = await capsule.service.deploy({
         name: parsed.name,
         image: parsed.image,
-        ports: parsed.port ? [{ port: parsed.port, protocol: "http" }] : undefined
+        ports: parsed.port ? [{ port: parsed.port, protocol: "http" }] : undefined,
+        providerOptions
       });
       printJson(deployment);
       return;

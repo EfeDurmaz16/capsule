@@ -255,7 +255,8 @@ import { cloudRun } from "@capsule-sdk/cloud-run";
 const capsule = new Capsule({
   adapter: cloudRun({
     projectId: process.env.GOOGLE_CLOUD_PROJECT,
-    location: process.env.GOOGLE_CLOUD_RUN_LOCATION
+    location: process.env.GOOGLE_CLOUD_RUN_LOCATION,
+    accessToken: process.env.GOOGLE_OAUTH_ACCESS_TOKEN
   }),
   receipts: true
 });
@@ -266,6 +267,31 @@ const job = await capsule.job.run({
 });
 console.log(job.status, job.receipt);
 ```
+
+### Deploy a service with Secret Manager references
+
+Grant the Cloud Run service's runtime identity `roles/secretmanager.secretAccessor` on each referenced secret. Give Capsule the secret name and version. Cloud Run resolves the value at instance startup. Pin a numeric version for repeatable deploys. For a secret in a different project, use `projects/PROJECT/secrets/SECRET` as the name.
+
+```ts
+import type { CloudRunServiceProviderOptions } from "@capsule-sdk/cloud-run";
+
+const image = "us-docker.pkg.dev/cloudrun/container/hello";
+const providerOptions = {
+  secretEnv: { API_TOKEN: { secret: "api-token", version: "3" } }
+} satisfies CloudRunServiceProviderOptions;
+
+const deployment = await capsule.service.deploy({ name: "capsule-api", image, providerOptions });
+```
+
+```bash
+capsule service deploy --adapter cloud-run --name capsule-api \
+  --image us-docker.pkg.dev/cloudrun/container/hello \
+  --secret-env API_TOKEN=api-token:3 --json
+```
+
+Repeat `--secret-env` for multiple variables. With the SDK, call `capsule.service.update({ id, image, env, providerOptions })` to change the references. Cloud Run replaces the container template for container updates, so send the complete desired environment, ports, resource limits and health check when those settings are in use. To remove every reference, send `secretEnv: {}` with the image and any plaintext environment variables you want to keep. A variable can appear in either `env` or `secretEnv` once. If a Capsule policy sets `secrets.allowed`, it also checks the names of secret-backed variables.
+
+[Cloud Run secret configuration and permissions](https://docs.cloud.google.com/run/docs/configuring/services/secrets)
 
 Credentials: `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_APPLICATION_CREDENTIALS_JSON`, `GOOGLE_OAUTH_ACCESS_TOKEN`, or an authenticated ADC environment; plus project and location.
 

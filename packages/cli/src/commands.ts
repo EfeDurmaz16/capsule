@@ -76,6 +76,7 @@ resource-group s <name> Azure resource group
 right=rightAdapter s <name> Second provider to compare
 role s <name> Neon role name
 route=routes a <route> Edge route (repeatable)
+secret-env a <name=secret:version> Cloud Run Secret Manager environment reference (repeatable)
 security-group=securityGroups a <id> AWS security group (repeatable)
 spec-file s <file> Policy input JSON
 since s <time> Export from this ISO 8601 date or time (inclusive)
@@ -198,7 +199,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
       "service status --id <id> [options]",
       "service delete --id <id> --yes [options]"
     ],
-    options: [...executionOptions, "name", "id", "port", "force", "reason", "yes"],
+    options: [...executionOptions, "name", "id", "port", "secret-env", "force", "reason", "yes"],
     actions: {
       deploy: { summary: "Deploy a service (default)" },
       status: { summary: "Show a service's status", args: ["id"] },

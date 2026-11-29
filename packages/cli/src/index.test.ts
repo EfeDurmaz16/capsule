@@ -1539,6 +1539,54 @@ describe("CLI provider verification matrix", () => {
 });
 
 describe("CLI service lifecycle parsing", () => {
+  test("Cloud Run deploy sends native secret references and deploy/status JSON omits inline values", async () => {
+    const serviceName = "projects/proj/locations/us-central1/services/api";
+    const secretEnv = [
+      { name: "TOKEN", valueSource: { secretKeyRef: { secret: "projects/123456789/secrets/test-token", version: "2" } } },
+      { name: "SECOND", valueSource: { secretKeyRef: { secret: "local-secret", version: "latest" } } }
+    ];
+    const service = {
+      name: serviceName,
+      template: { containers: [{ image: "fixture/api", env: [{ name: "INLINE", value: "synthetic-private-value" }, ...secretEnv] }] }
+    };
+    const provider = vi.fn(async (_input: string, init?: RequestInit) =>
+      Response.json(init?.method === "POST" ? { name: "operations/deploy", done: true, response: service } : service)
+    );
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.stubEnv("GOOGLE_OAUTH_ACCESS_TOKEN", "test-access-token");
+    vi.stubGlobal("fetch", provider);
+    try {
+      const options = ["--adapter", "cloud-run", "--project-id", "proj", "--location", "us-central1", "--json"];
+      await main([
+        "service",
+        "deploy",
+        ...options,
+        "--name",
+        "api",
+        "--image",
+        "fixture/api",
+        "--secret-env",
+        "TOKEN=projects/123456789/secrets/test-token:2",
+        "--secret-env",
+        "SECOND=local-secret:latest"
+      ]);
+      await main(["service", "status", ...options, "--id", "api"]);
+      const requestBody = JSON.parse(String(provider.mock.calls[0]?.[1]?.body));
+      expect(requestBody.template.containers[0].env).toEqual(secretEnv);
+      expect(new Headers(provider.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer test-access-token");
+      expect(log.mock.calls).toHaveLength(2);
+      expect(JSON.stringify(log.mock.calls)).not.toContain("synthetic-private-value");
+      expect(JSON.stringify(log.mock.calls)).toContain("secretKeyRef");
+      await expect(main(["service", "status", ...options, "--id", "api", "--secret-env", "SECOND=local-secret:latest"])).rejects.toThrow(
+        "requires service deploy --adapter cloud-run"
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      log.mockRestore();
+    }
+  });
+
   test("parses service status and delete flags", () => {
     expect(parse(["service", "status", "--adapter", "cloud-run", "--id", "api"])).toMatchObject({
       command: "service",
