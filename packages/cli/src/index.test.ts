@@ -30,6 +30,24 @@ import {
 } from "./index.js";
 
 describe("CLI doctor credential diagnostics", () => {
+  test("reports only the supported Cloud Run credential environment variables", () => {
+    const unsupported = providerCredentialDiagnostics({ GOOGLE_APPLICATION_CREDENTIALS_JSON: "synthetic-json" }, "cloud-run");
+    expect(unsupported).toMatchObject([
+      {
+        status: "missing",
+        configuredEnv: [],
+        requiredEnv: ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_OAUTH_ACCESS_TOKEN"],
+        missingEnv: ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_OAUTH_ACCESS_TOKEN"],
+        notes: [expect.stringContaining("gcloud auth application-default login")]
+      }
+    ]);
+    for (const name of ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_OAUTH_ACCESS_TOKEN"]) {
+      expect(providerCredentialDiagnostics({ [name]: "synthetic-credential" }, "cloud-run")).toMatchObject([
+        { status: "configured", configuredEnv: [name], missingEnv: [] }
+      ]);
+    }
+  });
+
   test("reports configured and missing providers without secret values", () => {
     const diagnostics = providerCredentialDiagnostics({
       E2B_API_KEY: "secret-e2b",

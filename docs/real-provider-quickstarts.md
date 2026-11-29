@@ -235,16 +235,15 @@ Caveat: routes, versions, and rollback use real Workers APIs. Rollback needs the
 
 Status badges: [credentials: Google Cloud project, location, and auth] [cost risk: jobs, services, logs, and networking] [capabilities: job native, service native] [cleanup: `service.delete` for services, Google Cloud tooling for jobs]
 
-Set one Google credential path:
+Set the project and region:
 
 ```bash
 export GOOGLE_CLOUD_PROJECT=...
 export GOOGLE_CLOUD_RUN_LOCATION=us-central1
-export GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json
-# or GOOGLE_APPLICATION_CREDENTIALS_JSON=...
-# or GOOGLE_OAUTH_ACCESS_TOKEN=...
 export CAPSULE_LIVE_TESTS=1
 ```
+
+On a workstation, run `gcloud auth application-default login` to set up Application Default Credentials. On Google Cloud, Capsule can use an attached service account. You can also set `GOOGLE_APPLICATION_CREDENTIALS` to a credential file path or set `GOOGLE_OAUTH_ACCESS_TOKEN` to supply an explicit access token. [How Application Default Credentials works](https://docs.cloud.google.com/docs/authentication/application-default-credentials)
 
 Use the adapter directly:
 
@@ -294,8 +293,6 @@ Repeat `--secret-env` for multiple variables. A variable name can appear once ac
 `secretEnv` applies to new services. Use Cloud Run tooling to update container settings on a service with secret references. Capsule's current container update replaces the container list, including environment settings.
 
 [Cloud Run secret configuration and permissions](https://docs.cloud.google.com/run/docs/configuring/services/secrets) · [Cloud Run service identities](https://docs.cloud.google.com/run/docs/securing/service-identity)
-
-Credentials: `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_APPLICATION_CREDENTIALS_JSON`, `GOOGLE_OAUTH_ACCESS_TOKEN`, or an authenticated ADC environment; plus project and location.
 
 Cleanup: `capsule.service.delete(...)` deletes a Cloud Run service and reports `deleted` only when the delete operation completes without error. With `waitForOperations: false`, or when the operation is still running after `operationDeadlineMs`, it throws `PendingOperationError` carrying the operation name. Jobs remain in the project unless you delete them through Google Cloud tooling.
 
