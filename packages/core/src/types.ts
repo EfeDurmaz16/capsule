@@ -390,6 +390,11 @@ export interface ExecSpec {
   env?: Record<string, string>;
   timeoutMs?: number;
   idempotencyKey?: string;
+  /**
+   * Cancels the in-flight command request on adapters that explicitly support it. A signal that
+   * already aborted prevents execution. The command may continue after a client-side abort.
+   */
+  signal?: AbortSignal;
   input?: string;
   // Container paths to collect as artifacts after the command runs. Adapters that support artifact
   // collection copy these out and return them on ExecResult.artifacts; adapters that do not ignore it.
