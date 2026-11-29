@@ -25,6 +25,7 @@ export function makeEmulator(config) {
         res.writeHead(status, { "content-type": "application/json" });
         res.end(JSON.stringify(value));
       }
+      if (req.headers.authorization !== "Bearer emulator-token") return send(401, { error: { message: "Missing fixture credentials." } });
       if (url.pathname === `/v2/${path}` && req.method === "POST") {
         const name = url.searchParams.get("serviceId");
         if (!name || !/^[a-z](?:[a-z0-9-]{0,47}[a-z0-9])?$/.test(name)) return send(400, { error: { message: "Invalid serviceId." } });
