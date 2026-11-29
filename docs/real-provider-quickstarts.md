@@ -175,7 +175,24 @@ node packages/cli/dist/index.js live-test plan --provider neon
 
 Cleanup: delete the created branch with `capsule.database.branch.delete(...)` or in the Neon console. The example creates a branch and does not delete it automatically so you can inspect the receipt and resource.
 
-Caveat: database branches can incur storage/compute cost. TTL is recorded in receipts when provided, but cleanup must be implemented by the caller or provider automation. A new or reset branch reports `creating` or `resetting` until Neon reports it ready with no pending state or running operation; operation ids are in the receipt metadata. Client options `requestTimeoutMs` (default 60000) and `maxResponseBytes` (default 16 MiB) bound every request.
+Caveat: database branches can incur storage and compute cost. A new or reset branch reports `creating` or `resetting` until Neon reports it ready with no pending state or running operation. Operation IDs are in the receipt metadata. Client options `requestTimeoutMs` (default 60000) and `maxResponseBytes` (default 16 MiB) bound every request.
+
+With the SDK, opt in to Neon-managed expiration for new temporary branches:
+
+```ts
+const capsule = new Capsule({ adapter: neon({ branchExpiration: "native" }) });
+const branch = await capsule.database.branch.create({
+  project: projectId,
+  parent: parentBranchId,
+  name: "temporary-preview",
+  ttlMs: 60 * 60 * 1000
+});
+console.log(branch.expiresAt);
+```
+
+The opt-in accepts integer durations from one second to 30 days. Capsule sends Neon a whole-second expiration timestamp and verifies it with a branch read. If the schedule cannot be verified, Capsule rejects and attempts to clean up the branch it just created. Without the adapter option, `ttlMs` remains a receipt and policy input. Omitting `ttlMs` creates a branch without a Capsule-requested expiration schedule.
+
+`expiresAt` confirms the scheduled time. Neon deletes expired branches asynchronously, so removal must be observed separately. Neon clears the expiration when a branch is reset. Check your project's eligibility and use expiration only for disposable branches. [Neon branch expiration](https://neon.com/docs/guides/branch-expiration) · [Create branch API](https://neon.com/docs/reference/api/branches/create-project-branch)
 
 ## Cloudflare Workers
 

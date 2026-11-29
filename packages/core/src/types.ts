@@ -856,6 +856,8 @@ export interface DatabaseBranch {
   parent?: string;
   connectionString?: string;
   status: "creating" | "ready" | "failed" | "deleted";
+  /** Provider-confirmed schedule for automatic deletion. The branch may still exist after this time. */
+  expiresAt?: string;
   receipt?: CapsuleReceipt;
 }
 
