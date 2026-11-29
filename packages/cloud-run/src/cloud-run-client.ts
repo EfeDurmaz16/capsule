@@ -82,6 +82,8 @@ export interface CloudRunCondition {
 
 export interface CloudRunService {
   name: string;
+  etag?: string;
+  template?: { containers?: unknown };
   uri?: string;
   reconciling?: boolean;
   terminalCondition?: CloudRunCondition;

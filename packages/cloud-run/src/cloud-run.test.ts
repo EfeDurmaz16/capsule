@@ -369,7 +369,7 @@ describe("cloud-run adapter", () => {
       capsule.service.deploy({ ...spec, providerOptions: { secretEnv: { SAFE: { secret: "service-token", value: "invalid-fixture" } } } })
     ).rejects.toThrow("explicit version");
     await expect(capsule.service.update({ id: "api", image: spec.image, providerOptions: { secretEnv: { SAFE: secretRef } } })).rejects.toThrow(
-      "secretEnv is supported only by service.deploy"
+      "must be sent separately"
     );
   });
 
