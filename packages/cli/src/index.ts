@@ -98,6 +98,8 @@ import { emulationCatalog, emulationModes, isEmulationProvider } from "./emulate
 interface ParsedArgs {
   command?: string;
   image?: string;
+  deploymentState?: string;
+  idempotencyKey?: string;
   adapter?: string;
   leftAdapter?: string;
   rightAdapter?: string;
@@ -738,7 +740,13 @@ const liveTestPlans: LiveTestPlan[] = [
 // Strict: unknown commands, actions and options, options a command does not read, and stray arguments
 // are usage errors (exit 2) before any config is read or any provider is created. See commands.ts.
 export function parse(argv: string[]): ParsedArgs {
-  return parseCommandLine(argv) as unknown as ParsedArgs;
+  const parsed = parseCommandLine(argv) as unknown as ParsedArgs;
+  if (!parsed.help && !parsed.version && (parsed.deploymentState !== undefined || parsed.idempotencyKey !== undefined)) {
+    if (!parsed.deploymentState?.trim() || !parsed.idempotencyKey?.trim()) {
+      throw usageError("--deployment-state and --idempotency-key require nonempty values and must be used together.", "missing_value");
+    }
+  }
+  return parsed;
 }
 
 function credentialDiagnostic(requirement: CredentialRequirement, env: NodeJS.ProcessEnv): ProviderCredentialDiagnostic {
@@ -2820,7 +2828,14 @@ async function createAdapter(parsed: ParsedArgs): Promise<CapsuleAdapter> {
 
 async function createCapsule(parsed: ParsedArgs, policy?: CapsulePolicy, adapter?: CapsuleAdapter, owner?: { job: string }): Promise<Capsule> {
   const receiptStore = parsed.receiptFile ? jsonlReceiptStore(parsed.receiptFile) : undefined;
-  return new Capsule({ adapter: adapter ?? (await createAdapter(parsed)), policy, receipts: true, receiptStore, owner });
+  return new Capsule({
+    adapter: adapter ?? (await createAdapter(parsed)),
+    policy,
+    receipts: true,
+    receiptStore,
+    owner,
+    deploymentStatePath: parsed.deploymentState
+  });
 }
 
 /**
@@ -3295,6 +3310,7 @@ export async function main(argv: string[]): Promise<void> {
       const deployment = await capsule.service.deploy({
         name: parsed.name,
         image: parsed.image,
+        ...(parsed.idempotencyKey === undefined ? {} : { idempotencyKey: parsed.idempotencyKey }),
         ports: parsed.port ? [{ port: parsed.port, protocol: "http" }] : undefined
       });
       printJson(deployment);
