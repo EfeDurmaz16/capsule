@@ -8,12 +8,28 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, test } from "vitest";
+import { parse } from "./index.js";
 
 const exec = promisify(execFile);
 const source = fileURLToPath(new URL("./index.ts", import.meta.url));
 const sourcePathMap = fileURLToPath(new URL("../../../tsconfig.typecheck.json", import.meta.url));
 const tsx = createRequire(import.meta.url).resolve("tsx");
 const packedCli = process.env.CAPSULE_TEST_CLI_BIN;
+
+test("Kubernetes Job file mode rejects mixed inputs and invalid target selection", () => {
+  const target = ["--adapter", "kubernetes", "--config-file", "job.json"];
+  const run = ["job", "run", ...target];
+  for (const [args, error] of [
+    [[...run, "--image", "override:latest"], "cannot be combined with --image"],
+    [[...run, "--name", "override"], "cannot be combined with --name"],
+    [[...run, "--", "echo"], "cannot be combined with a command after --"],
+    [[...run, "--context", ""], "--context must have a nonempty value"],
+    [["job", "status", ...target], "--config-file requires job run"],
+    [[...run, "--adapter", "docker"], "Select --adapter kubernetes"]
+  ] as const) {
+    expect(() => parse([...args])).toThrow(error);
+  }
+});
 
 test("Kubernetes Job files produce one BatchV1 request or reject without touching the cluster", async () => {
   const dir = await mkdtemp(join(tmpdir(), "capsule-cli-kube-job-"));
@@ -71,32 +87,14 @@ test("Kubernetes Job files produce one BatchV1 request or reject without touchin
     const config = join(dir, "job.json");
     const target = ["--adapter", "kubernetes", "--kubeconfig", kubeconfig, "--context", "fixture", "--namespace", "preview", "--json"];
     const run = ["job", "run", "--config-file", config, ...target];
-    for (const [args, error] of [
-      [[...run, "--project-id", "foreign"], "cannot be combined with --project-id"],
-      [[...run, "--image", "override:latest"], "cannot be combined with --image"],
-      [[...run, "--", "echo"], "cannot be combined with a command after --"],
-      [[...run, "--context", ""], "--context must have a nonempty value"],
-      [["job", "status", "--config-file", config, ...target], "--config-file requires job run"],
-      [[...run, "--adapter", "docker"], "Select --adapter kubernetes"]
-    ] as const) {
-      await expect(invoke([...args])).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining(error) });
-    }
+    await expect(invoke([...run, "--project-id", "foreign"])).rejects.toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining("cannot be combined with --project-id")
+    });
 
     const image = "docker.io/library/node:22";
-    for (const fields of [
-      { image: undefined },
-      { image: "--privileged" },
-      { name: "Bad Name" },
-      { command: [] },
-      { command: [""] },
-      { command: ["node", "inva\u0000lid"] },
-      { timeoutMs: 0 },
-      { timeoutMs: 9_223_372_036_001 },
-      { backoffLimit: 3 }
-    ]) {
-      await writeFile(config, JSON.stringify({ image, ...fields }));
-      await expect(invoke(run)).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining("invalid_config") });
-    }
+    await writeFile(config, JSON.stringify({ image, backoffLimit: 3 }));
+    await expect(invoke(run)).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining("invalid_config") });
     const policy = join(dir, "policy.json");
     await writeFile(config, JSON.stringify({ image }));
     await writeFile(policy, JSON.stringify({ limits: { timeoutMs: 9_223_372_036_001 } }));

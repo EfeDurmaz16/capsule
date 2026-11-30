@@ -21,6 +21,18 @@ describe("Kubernetes strict service deploy configuration", () => {
     expect(parseKubernetesServiceDeployConfig({ ...input, visibility: "external" }).ports?.every((port) => port.public)).toBe(true);
   });
 
+  it.each([
+    { ports: [65536] },
+    { ports: [] },
+    { visibility: undefined },
+    { visibility: "public" },
+    { scale: { min: 1, max: 2 } },
+    { name: "1-not-an-rfc1035-label" },
+    { image: "https://registry.example/api" }
+  ])("rejects unsupported Kubernetes Service config %j", (fields) => {
+    expect(() => parseKubernetesServiceDeployConfig({ ...input, ...fields })).toThrow();
+  });
+
   it("rejects a sparse SDK input as well as an invalid JSON-shaped input", () => {
     expect(() => parseKubernetesServiceDeployConfig({ ...input, ports: new Array<number>(1) })).toThrow("integers");
     expect(() => parseKubernetesServiceDeployConfig({ ...input, name: "a".repeat(64) })).toThrow("Kubernetes Service name");

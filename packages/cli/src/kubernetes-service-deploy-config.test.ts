@@ -8,12 +8,20 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, test } from "vitest";
+import { parse } from "./index.js";
 
 const exec = promisify(execFile);
 const source = fileURLToPath(new URL("./index.ts", import.meta.url));
 const sourcePathMap = fileURLToPath(new URL("../../../tsconfig.typecheck.json", import.meta.url));
 const tsx = createRequire(import.meta.url).resolve("tsx");
 const packedCli = process.env.CAPSULE_TEST_CLI_BIN;
+
+test("Kubernetes Service file mode rejects explicitly blank targets", () => {
+  const args = ["service", "deploy", "--adapter", "kubernetes", "--config-file", "service.json"];
+  for (const flag of ["--context", "--kubeconfig", "--namespace"]) {
+    expect(() => parse([...args, flag, ""])).toThrow(`${flag} must have a nonempty value`);
+  }
+});
 
 test("a clean CLI consumer sends both Kubernetes manifests with one visibility for every TCP port", async () => {
   const dir = await mkdtemp(join(tmpdir(), "capsule-cli-k8s-profile-"));
@@ -85,12 +93,10 @@ test("a clean CLI consumer sends both Kubernetes manifests with one visibility f
       code: 2,
       stderr: expect.stringContaining("--project-id is not used by kubernetes")
     });
-    for (const flag of ["--context", "--kubeconfig", "--namespace"]) {
-      await expect(invoke([...deploy, flag, ""])).rejects.toMatchObject({
-        code: 2,
-        stderr: expect.stringContaining(`${flag} must have a nonempty value`)
-      });
-    }
+    await expect(invoke([...deploy, "--context", ""])).rejects.toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining("--context must have a nonempty value")
+    });
     const image = "docker.io/library/nginx:1.28";
     const config = { name: "api", image, visibility: "internal", ports: [8080, 9090] };
     for (const invalid of [
@@ -100,14 +106,7 @@ test("a clean CLI consumer sends both Kubernetes manifests with one visibility f
           { port: 9090, visibility: "internal" }
         ]
       },
-      { ports: [8080, 8080] },
-      { ports: [65536] },
-      { ports: [] },
-      { visibility: undefined },
-      { visibility: "public" },
-      { scale: { min: 1, max: 2 } },
-      { name: "1-not-an-rfc1035-label" },
-      { image: "https://registry.example/api" }
+      { ports: [8080, 8080] }
     ]) {
       await writeFile(file, JSON.stringify({ ...config, ...invalid }));
       await expect(invoke(deploy)).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining("invalid_config") });

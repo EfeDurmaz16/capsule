@@ -14,6 +14,19 @@ describe("Kubernetes Job file config", () => {
     expect(parseKubernetesJobConfig(input)).toEqual(input);
   });
 
+  it.each([
+    { image: undefined },
+    { image: "--privileged" },
+    { name: "Bad Name" },
+    { command: [] },
+    { command: [""] },
+    { command: ["node", String.fromCharCode(0)] },
+    { timeoutMs: 0 },
+    { backoffLimit: 3 }
+  ])("rejects unsupported Job config %j", (fields) => {
+    expect(() => parseKubernetesJobConfig({ image, ...fields })).toThrow();
+  });
+
   it("rejects sparse argv and fractional timeouts", () => {
     expect(() => parseKubernetesJobConfig({ image, command: new Array<string>(1) })).toThrow("without NUL");
     expect(() => parseKubernetesJobConfig({ image, timeoutMs: 1.5 })).toThrow("must be an integer");
