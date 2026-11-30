@@ -227,6 +227,23 @@ capsule sandbox --adapter daytona --config-file sandbox.json --json
 
 Daytona builds a sandbox from the image. Capsule preserves literal arguments, returns the command's exit code, and attempts to destroy the sandbox after execution. Use either the config file or the existing `--image` flag and command after `--`. Use `--policy-file` for network policy and `--receipt-file` to save the receipt. [Daytona sandbox creation](https://www.daytona.io/docs/en/typescript-sdk/daytona/) · [Daytona command execution](https://www.daytona.io/docs/en/typescript-sdk/process/)
 
+### Modal one-shot sandbox config
+
+Run `capsule sandbox schema --adapter modal --json` to print the schema. Save the following as `sandbox.json`.
+
+```json
+{
+  "image": "debian:bookworm-slim",
+  "command": ["printf", "%s\\n", "hello from Modal"]
+}
+```
+
+```bash
+capsule sandbox --adapter modal --app-name my-app --config-file sandbox.json --json
+```
+
+The app defaults to `capsule` and the existing Modal adapter creates it if it is missing. The Modal SDK reads credentials from the active Modal profile or `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`. Set `MODAL_ENVIRONMENT` to select an environment. The CLI preserves literal arguments, returns the command's exit code, and attempts to terminate the sandbox after execution. Use `--policy-file` for Capsule policy and `--receipt-file` to save receipts. The legacy `--image` flag and command after `--` remain available as a separate invocation. [Modal Sandboxes](https://modal.com/docs/guide/sandboxes)
+
 ## Submit a Kubernetes Job from JSON
 
 Run `capsule job schema --adapter kubernetes --json` to get the Job schema without a kubeconfig or provider credentials. Save this as `job.json`.

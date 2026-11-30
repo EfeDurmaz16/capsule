@@ -138,8 +138,8 @@ export const commandSpecs: Record<string, CommandSpec> = {
     summary: "Create a sandbox, run one command in it, then destroy it",
     usage: [
       "sandbox [options] -- <command>...",
-      "sandbox --adapter <docker|e2b|daytona> --config-file <file>",
-      "sandbox schema --adapter <docker|e2b|daytona>"
+      "sandbox --adapter <docker|e2b|daytona|modal> --config-file <file>",
+      "sandbox schema --adapter <docker|e2b|daytona|modal>"
     ],
     options: [...executionOptions, "config-file"],
     actions: { schema: { summary: "Print the sandbox config JSON Schema" } },
@@ -582,14 +582,16 @@ export function parseCommandLine(argv: string[]): ParsedLine {
     rejectBlankConfigTarget(profile.targetOptions, target);
   }
   if (parsed.command === "sandbox" && (action === "schema" || target.configFile !== undefined)) {
-    if (target.adapter !== "docker" && target.adapter !== "e2b" && target.adapter !== "daytona") {
-      throw usageError("Select --adapter docker, e2b, or daytona.");
+    if (target.adapter !== "docker" && target.adapter !== "e2b" && target.adapter !== "daytona" && target.adapter !== "modal") {
+      throw usageError("Select --adapter docker, e2b, daytona, or modal.");
     }
     if (target.configFile !== undefined) {
-      const allowed = ["adapter", "config-file", "policy-file", "receipt-file"];
+      const targetOptions = target.adapter === "modal" ? ["app-name"] : [];
+      const allowed = ["adapter", "config-file", "policy-file", "receipt-file", ...targetOptions];
       const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
       if (unsupported) throw usageError(`--config-file cannot be combined with --${unsupported}.`);
       if (parsed.passthrough.length > 0) throw usageError("--config-file cannot be combined with a command after --.");
+      rejectBlankConfigTarget(targetOptions, target);
     }
   }
   if (parsed.command === "job" && (action === "schema" || target.configFile !== undefined)) {
