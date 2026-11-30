@@ -235,16 +235,15 @@ Caveat: routes, versions, and rollback use real Workers APIs. Rollback needs the
 
 Status badges: [credentials: Google Cloud project, location, and auth] [cost risk: jobs, services, logs, and networking] [capabilities: job native, service native] [cleanup: `service.delete` for services, Google Cloud tooling for jobs]
 
-Set one Google credential path:
+Set the project and region:
 
 ```bash
 export GOOGLE_CLOUD_PROJECT=...
 export GOOGLE_CLOUD_RUN_LOCATION=us-central1
-export GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json
-# or GOOGLE_APPLICATION_CREDENTIALS_JSON=...
-# or GOOGLE_OAUTH_ACCESS_TOKEN=...
 export CAPSULE_LIVE_TESTS=1
 ```
+
+On a workstation, run `gcloud auth application-default login` to set up Application Default Credentials. On Google Cloud, Capsule can use an attached service account. You can also set `GOOGLE_APPLICATION_CREDENTIALS` to a credential file path or set `GOOGLE_OAUTH_ACCESS_TOKEN` to supply an explicit access token. [How Application Default Credentials works](https://docs.cloud.google.com/docs/authentication/application-default-credentials)
 
 Use the adapter directly:
 
@@ -255,7 +254,8 @@ import { cloudRun } from "@capsule-sdk/cloud-run";
 const capsule = new Capsule({
   adapter: cloudRun({
     projectId: process.env.GOOGLE_CLOUD_PROJECT,
-    location: process.env.GOOGLE_CLOUD_RUN_LOCATION
+    location: process.env.GOOGLE_CLOUD_RUN_LOCATION,
+    accessToken: process.env.GOOGLE_OAUTH_ACCESS_TOKEN
   }),
   receipts: true
 });
@@ -267,7 +267,32 @@ const job = await capsule.job.run({
 console.log(job.status, job.receipt);
 ```
 
-Credentials: `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_APPLICATION_CREDENTIALS_JSON`, `GOOGLE_OAUTH_ACCESS_TOKEN`, or an authenticated ADC environment; plus project and location.
+### Deploy a service with Secret Manager references
+
+Cloud Run uses the project's Compute Engine default service account as its runtime identity for this create path. That identity needs `roles/secretmanager.secretAccessor` on each referenced secret. Use Cloud Run tooling if the service needs a dedicated runtime identity. Give Capsule the secret name and version. Cloud Run resolves the value at instance startup. Pin a numeric version for repeatable deploys. For a secret in a different project, use `projects/PROJECT/secrets/SECRET` as the name.
+
+```ts
+import type { CloudRunServiceProviderOptions } from "@capsule-sdk/cloud-run";
+
+const image = "us-docker.pkg.dev/cloudrun/container/hello";
+const providerOptions = {
+  secretEnv: { API_TOKEN: { secret: "api-token", version: "3" } }
+} satisfies CloudRunServiceProviderOptions;
+
+const deployment = await capsule.service.deploy({ name: "capsule-api", image, providerOptions });
+```
+
+```bash
+capsule service deploy --adapter cloud-run --name capsule-api \
+  --image us-docker.pkg.dev/cloudrun/container/hello \
+  --secret-env API_TOKEN=api-token:3 --json
+```
+
+Repeat `--secret-env` for multiple variables. A variable name can appear once across `env` and `secretEnv`. If a Capsule policy sets `secrets.allowed`, it also checks the names of secret-backed variables.
+
+`secretEnv` applies to new services. Use Cloud Run tooling to update container settings on a service with secret references. Capsule's current container update replaces the container list, including environment settings.
+
+[Cloud Run secret configuration and permissions](https://docs.cloud.google.com/run/docs/configuring/services/secrets) · [Cloud Run service identities](https://docs.cloud.google.com/run/docs/securing/service-identity)
 
 Cleanup: `capsule.service.delete(...)` deletes a Cloud Run service and reports `deleted` only when the delete operation completes without error. With `waitForOperations: false`, or when the operation is still running after `operationDeadlineMs`, it throws `PendingOperationError` carrying the operation name. Jobs remain in the project unless you delete them through Google Cloud tooling.
 

@@ -1,7 +1,7 @@
 import manifest from "../package.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
-import { AdapterExecutionError, Capsule, runAdapterContract } from "@capsule-sdk/core";
-import { CloudRunClient, cloudRun, cloudRunCapabilities } from "./index.js";
+import { AdapterExecutionError, Capsule, PolicyViolationError, runAdapterContract } from "@capsule-sdk/core";
+import { CloudRunClient, cloudRun, cloudRunCapabilities, type CloudRunServiceProviderOptions } from "./index.js";
 
 function response(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -18,6 +18,7 @@ describe("cloud-run adapter", () => {
     expect(cloudRunCapabilities.job?.cancel).toBe("native");
     expect(cloudRunCapabilities.job?.logs).toBe("native");
     expect(cloudRunCapabilities.service?.deploy).toBe("native");
+    expect(cloudRunCapabilities.service?.secrets).toBe("native");
     expect(cloudRunCapabilities.service?.update).toBe("native");
     expect(cloudRunCapabilities.service?.status).toBe("native");
     expect(cloudRunCapabilities.service?.delete).toBe("native");
@@ -308,6 +309,69 @@ describe("cloud-run adapter", () => {
     expect(JSON.parse(String(calls[0]?.init.body))).toMatchObject({
       template: { scaling: { minInstanceCount: 0, maxInstanceCount: 3 } }
     });
+  });
+
+  it("deploys native secret environment references without reading secret values", async () => {
+    const name = "projects/proj/locations/us-central1/services/api";
+    const image = "example/api:stable";
+    const env = { INLINE_CONFIG: "synthetic-inline-config" };
+    const providerOptions = {
+      secretEnv: { TOKEN: { secret: "projects/123456789/secrets/service-token", version: "active" } }
+    } satisfies CloudRunServiceProviderOptions;
+    const requestEnv = [
+      { name: "INLINE_CONFIG", value: env.INLINE_CONFIG },
+      { name: "TOKEN", valueSource: { secretKeyRef: providerOptions.secretEnv.TOKEN } }
+    ];
+    const service = { name, uri: "https://api.example", template: { containers: [{ image, env: requestEnv }] } };
+    const urls: URL[] = [];
+    const capsule = new Capsule({
+      adapter: cloudRun({
+        projectId: "proj",
+        location: "us-central1",
+        accessToken: "test-token",
+        fetch: async (input, init) => {
+          urls.push(new URL(String(input)));
+          if (init?.method === "GET") return response(service);
+          expect(init?.method).toBe("POST");
+          expect(JSON.parse(String(init?.body))).toMatchObject({ template: service.template });
+          return response({ name: "operations/service", done: true, response: service });
+        }
+      }),
+      policy: { secrets: { allowed: ["TOKEN", "INLINE_CONFIG"] } },
+      receipts: true
+    });
+    const deployed = await capsule.service.deploy({ name: "api", image, env, providerOptions });
+
+    expect(urls.map(({ hostname, pathname }) => [hostname, pathname])).toEqual([
+      ["run.googleapis.com", "/v2/projects/proj/locations/us-central1/services"],
+      ["run.googleapis.com", `/v2/${name}`]
+    ]);
+    expect(JSON.stringify(deployed)).not.toContain(env.INLINE_CONFIG);
+    expect(deployed.metadata?.service).toMatchObject({
+      template: { containers: [{ env: [{ name: "INLINE_CONFIG" }, requestEnv[1]] }] }
+    });
+  });
+
+  it("rejects malformed or disallowed secret environment names before a provider request", async () => {
+    const fetchFixture = (async () => {
+      throw new Error("Unexpected Cloud Run request");
+    }) as typeof fetch;
+    const capsule = new Capsule({
+      adapter: cloudRun({ projectId: "proj", location: "us-central1", accessToken: "test-token", fetch: fetchFixture }),
+      policy: { secrets: { allowed: ["SAFE"] } }
+    });
+    const spec = { name: "api", image: "example/api:stable" };
+    const secretRef = { secret: "service-token", version: "2" };
+    await expect(capsule.service.deploy({ ...spec, providerOptions: { secretEnv: { DENIED: secretRef } } })).rejects.toBeInstanceOf(PolicyViolationError);
+    await expect(capsule.service.deploy({ ...spec, env: { SAFE: "config" }, providerOptions: { secretEnv: { SAFE: secretRef } } })).rejects.toThrow(
+      "both env and providerOptions.secretEnv"
+    );
+    await expect(
+      capsule.service.deploy({ ...spec, providerOptions: { secretEnv: { SAFE: { secret: "service-token", value: "invalid-fixture" } } } })
+    ).rejects.toThrow("explicit version");
+    await expect(capsule.service.update({ id: "api", image: spec.image, providerOptions: { secretEnv: { SAFE: secretRef } } })).rejects.toThrow(
+      "secretEnv is supported only by service.deploy"
+    );
   });
 
   it("omits provider diagnostics from failed service results and receipts", async () => {

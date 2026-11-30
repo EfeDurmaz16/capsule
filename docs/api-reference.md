@@ -240,6 +240,8 @@ Exports:
 - `CloudRunClientOptions` (interface)
 - `CloudRunExecution` (interface)
 - `CloudRunRevision` (interface)
+- `CloudRunSecretReference` (type)
+- `CloudRunServiceProviderOptions` (type)
 
 ## @capsule-sdk/cloudflare
 

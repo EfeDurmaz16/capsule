@@ -21,6 +21,7 @@ import {
   createShellCompletionScript,
   liveTestCommandPlan,
   main,
+  runCli,
   parse,
   redactPolicyExplanation,
   selectProvidersForRecipe,
@@ -31,6 +32,24 @@ import {
 } from "./index.js";
 
 describe("CLI doctor credential diagnostics", () => {
+  test("reports only the supported Cloud Run credential environment variables", () => {
+    const unsupported = providerCredentialDiagnostics({ GOOGLE_APPLICATION_CREDENTIALS_JSON: "synthetic-json" }, "cloud-run");
+    expect(unsupported).toMatchObject([
+      {
+        status: "missing",
+        configuredEnv: [],
+        requiredEnv: ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_OAUTH_ACCESS_TOKEN"],
+        missingEnv: ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_OAUTH_ACCESS_TOKEN"],
+        notes: [expect.stringContaining("gcloud auth application-default login")]
+      }
+    ]);
+    for (const name of ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_OAUTH_ACCESS_TOKEN"]) {
+      expect(providerCredentialDiagnostics({ [name]: "synthetic-credential" }, "cloud-run")).toMatchObject([
+        { status: "configured", configuredEnv: [name], missingEnv: [] }
+      ]);
+    }
+  });
+
   test("reports configured and missing providers without secret values", () => {
     const diagnostics = providerCredentialDiagnostics({
       E2B_API_KEY: "secret-e2b",
@@ -1570,6 +1589,99 @@ describe("CLI provider verification matrix", () => {
 });
 
 describe("CLI service lifecycle parsing", () => {
+  test("Cloud Run deploy JSON and HTTP errors keep failure codes without provider diagnostic text", async () => {
+    const sentinel = "synthetic-inline-value-echoed-by-provider";
+    const operation = { name: "operations/deploy", done: true, error: { code: 3, message: sentinel, details: [{ description: sentinel }] } };
+    const fetchFixture = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ name: operation.name, done: false }))
+      .mockResolvedValueOnce(Response.json(operation))
+      .mockResolvedValueOnce(Response.json({ error: { code: 400, message: sentinel } }, { status: 400 }));
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubEnv("GOOGLE_OAUTH_ACCESS_TOKEN", "test-access-token");
+    vi.stubGlobal("fetch", fetchFixture);
+    try {
+      const args = [
+        "service",
+        "deploy",
+        "--adapter",
+        "cloud-run",
+        "--project-id",
+        "proj",
+        "--location",
+        "us-central1",
+        "--name",
+        "api",
+        "--image",
+        "fixture/api",
+        "--json"
+      ];
+      await runCli(args);
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+        status: "failed",
+        metadata: { operation: { name: operation.name, error: { code: 3 } } }
+      });
+      expect(await runCli(args)).not.toBe(0);
+      expect(error.mock.calls[0]?.[0]).toContain("HTTP status 400");
+      expect(JSON.stringify([log.mock.calls, error.mock.calls])).not.toContain(sentinel);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      log.mockRestore();
+      error.mockRestore();
+      process.exitCode = undefined;
+    }
+  });
+
+  test("Cloud Run deploy sends native secret references and deploy/status JSON omits inline values", async () => {
+    const serviceName = "projects/proj/locations/us-central1/services/api";
+    const secretEnv = [
+      { name: "TOKEN", valueSource: { secretKeyRef: { secret: "projects/123456789/secrets/test-token", version: "2" } } },
+      { name: "SECOND", valueSource: { secretKeyRef: { secret: "local-secret", version: "latest" } } }
+    ];
+    const service = {
+      name: serviceName,
+      template: { containers: [{ image: "fixture/api", env: [{ name: "INLINE", value: "synthetic-private-value" }, ...secretEnv] }] }
+    };
+    const provider = vi.fn(async (_input: string, init?: RequestInit) =>
+      Response.json(init?.method === "POST" ? { name: "operations/deploy", done: true, response: service } : service)
+    );
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.stubEnv("GOOGLE_OAUTH_ACCESS_TOKEN", "test-access-token");
+    vi.stubGlobal("fetch", provider);
+    try {
+      const options = ["--adapter", "cloud-run", "--project-id", "proj", "--location", "us-central1", "--json"];
+      await main([
+        "service",
+        "deploy",
+        ...options,
+        "--name",
+        "api",
+        "--image",
+        "fixture/api",
+        "--secret-env",
+        "TOKEN=projects/123456789/secrets/test-token:2",
+        "--secret-env",
+        "SECOND=local-secret:latest"
+      ]);
+      await main(["service", "status", ...options, "--id", "api"]);
+      const requestBody = JSON.parse(String(provider.mock.calls[0]?.[1]?.body));
+      expect(requestBody.template.containers[0].env).toEqual(secretEnv);
+      expect(new Headers(provider.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer test-access-token");
+      expect(log.mock.calls).toHaveLength(2);
+      expect(JSON.stringify(log.mock.calls)).not.toContain("synthetic-private-value");
+      expect(JSON.stringify(log.mock.calls)).toContain("secretKeyRef");
+      await expect(main(["service", "status", ...options, "--id", "api", "--secret-env", "SECOND=local-secret:latest"])).rejects.toThrow(
+        "requires service deploy --adapter cloud-run"
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      log.mockRestore();
+    }
+  });
+
   test("parses service status and delete flags", () => {
     expect(parse(["service", "status", "--adapter", "cloud-run", "--id", "api"])).toMatchObject({
       command: "service",
