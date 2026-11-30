@@ -93,7 +93,7 @@ const adapterDefinitions = [
     displayName: "Azure Container Apps",
     packageDir: "azure",
     notes:
-      "ARM APIs support Container App service create/status/delete and manual job create/start/status/stop; a 202 delete is observed until it completes, otherwise `PendingOperationError`; healthchecks are rejected; logs, secrets, registries, and generic service rollback remain explicit future work."
+      "ARM APIs support Container App service create/status/delete and manual job create/start/status/stop; a 202 delete is observed until it completes, otherwise `PendingOperationError`; healthchecks are rejected; explicitly private secondary TCP ports use internal ARM port mappings; logs, secrets, registries, and generic service rollback remain explicit future work."
   }
 ];
 
