@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { describe, expect, test } from "vitest";
 import { AdapterExecutionError, Capsule, ProviderRateLimitError, runAdapterContract } from "@capsule-sdk/core";
 import { FlyClient, fly, flyCapabilities } from "./index.js";
@@ -67,7 +68,7 @@ describe("fly adapter", () => {
       providerApiVersion: "machines/v1",
       providerRegion: "iad",
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1",
+      adapterVersion: manifest.version,
       labels: { capsule_live_test: "true" }
     });
   });
