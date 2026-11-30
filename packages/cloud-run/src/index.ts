@@ -6,3 +6,4 @@ export {
   type CloudRunServiceProviderOptions
 } from "./cloud-run-adapter.js";
 export { CloudRunClient, type CloudRunClientOptions, type CloudRunExecution, type CloudRunRevision } from "./cloud-run-client.js";
+export { cloudRunServiceDeployConfigSchema, parseCloudRunServiceDeployConfig, type CloudRunServiceDeployConfig } from "./service-deploy-config.js";

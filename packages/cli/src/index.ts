@@ -79,7 +79,14 @@ import {
 import type { CloudRunServiceProviderOptions } from "@capsule-sdk/cloud-run";
 import { presetCatalog, type PresetCatalogEntry } from "@capsule-sdk/presets";
 import { jsonlReceiptStore } from "@capsule-sdk/store-jsonl";
-import { dockerAvailableLazy, isProviderAdapterName, loadProviderAdapter, providerAdapterNames } from "./adapters.js";
+import {
+  dockerAvailableLazy,
+  isProviderAdapterName,
+  loadProviderAdapter,
+  providerAdapterNames,
+  serviceDeployProfile,
+  serviceDeployProfileAdapters
+} from "./adapters.js";
 import { commandSpecs, globalOptionSpecs, helpText, optionSpecs, parseCommandLine } from "./commands.js";
 import {
   CliError,
@@ -2928,6 +2935,31 @@ function requireCapability(capsule: Capsule, adapter: string | undefined, path: 
   }
 }
 
+async function requireServiceDeployProfile(adapter: string | undefined) {
+  const profile = serviceDeployProfile(adapter);
+  if (profile) return profile.load();
+  throw usageError(`Select a deploy configuration adapter with --adapter. Supported adapters: ${serviceDeployProfileAdapters.join(", ")}.`);
+}
+
+async function readServiceDeployConfig(path: string, adapter: string | undefined): Promise<DeployServiceSpec> {
+  const profile = await requireServiceDeployProfile(adapter);
+  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
+    throw invalidConfig(`Could not read the service deployment config (${error.code ?? "read failed"}).`);
+  });
+  let config: unknown;
+  try {
+    config = JSON.parse(text);
+  } catch {
+    throw invalidConfig("Service deployment config is not valid JSON.");
+  }
+  try {
+    return profile.parse(config);
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    throw invalidConfig(error.message);
+  }
+}
+
 async function runEmulateCommand(parsed: ParsedArgs): Promise<void> {
   const provider = parsed.provider;
   if (provider !== undefined && !isEmulationProvider(provider)) {
@@ -2987,6 +3019,10 @@ export async function main(argv: string[]): Promise<void> {
       throw usageError(`Unknown command "${topic}".`, "unknown_command", { hint: "Run capsule --help for commands." });
     }
     console.log(helpText(topic === "help" ? undefined : topic));
+    return;
+  }
+  if (line.command === "service" && line.rest[0] === "schema") {
+    printJson((await requireServiceDeployProfile(line.adapter)).schema);
     return;
   }
   if (line.command === "emulate") {
@@ -3282,6 +3318,13 @@ export async function main(argv: string[]): Promise<void> {
       const action = parsed.rest[0] === "deploy" || parsed.rest[0] === "status" || parsed.rest[0] === "delete" ? parsed.rest[0] : "deploy";
       if (parsed.adapter !== "cloud-run" && parsed.adapter !== "kubernetes" && parsed.adapter !== "ecs" && parsed.adapter !== "azure-container-apps") {
         throw usageError("service requires --adapter cloud-run, kubernetes, ecs, or azure-container-apps.", "missing_value");
+      }
+      if (parsed.configFile !== undefined) {
+        const spec = await readServiceDeployConfig(parsed.configFile, parsed.adapter);
+        const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
+        requireCapability(capsule, parsed.adapter, "service.deploy");
+        printJson(await capsule.service.deploy(spec));
+        return;
       }
       if (parsed.secretEnv && (action !== "deploy" || parsed.adapter !== "cloud-run")) {
         throw usageError("--secret-env requires service deploy --adapter cloud-run.", "invalid_arguments");

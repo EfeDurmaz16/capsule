@@ -254,6 +254,15 @@ function smokeCliBin(fixtureDir) {
   if (report.adapter !== "docker" || report.capabilities?.sandbox?.create !== "native" || report.capabilities?.job?.run !== "native") {
     throw new Error("Packed capsule CLI did not execute against the default Docker adapter capabilities.");
   }
+  for (const [adapter, field] of [
+    ["cloud-run", "secretEnv"],
+    ["azure-container-apps", "ingress"]
+  ]) {
+    const schema = JSON.parse(run("pnpm", ["exec", "capsule", "service", "schema", "--adapter", adapter, "--json"], { cwd: fixtureDir }));
+    if (schema.additionalProperties !== false || !schema.properties?.[field] || schema.required?.join(",") !== "name,image") {
+      throw new Error(`Packed capsule CLI did not expose the ${adapter} service deployment schema.`);
+    }
+  }
 
   const modelOutput = run("pnpm", ["exec", "capsule", "emulate", "run", "--provider", "neon", "--mode", "model", "--json"], { cwd: fixtureDir });
   const model = JSON.parse(modelOutput);

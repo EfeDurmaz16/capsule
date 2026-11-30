@@ -1,6 +1,7 @@
 // One table drives parsing, help and shell completion. Every command lists the options it reads; any
 // other option, an unknown command or action, or an extra argument is a usage error before any work.
 import { parseArgs } from "node:util";
+import { serviceDeployProfile, serviceDeployProfileAdapters } from "./adapters.js";
 import { usageError } from "./contract.js";
 
 type Kind = "string" | "array" | "boolean" | "number";
@@ -37,7 +38,7 @@ capability s <path> Capability path, for example job.run
 cleanup-file s <file> Preview cleanup plan file
 cluster s <name> ECS cluster
 compatibility-date s <date> Cloudflare Workers compatibility date
-config-file s <file> Preview config file
+config-file s <file> Operation configuration JSON file
 container-name s <name> ECS container name
 context s <name> Kubernetes context
 database s <name> Neon database name
@@ -208,12 +209,15 @@ export const commandSpecs: Record<string, CommandSpec> = {
     summary: "Deploy, inspect, or delete a provider service",
     usage: [
       "service [deploy] --name <name> --image <image> [--port <port>] [options]",
+      "service deploy --config-file <file> --adapter <name> [options]",
+      "service schema --adapter <name> [--json]",
       "service status --id <id> [options]",
       "service delete --id <id> --yes [options]"
     ],
-    options: [...executionOptions, "name", "id", "port", "secret-env", "force", "reason", "yes"],
+    options: [...executionOptions, "name", "id", "port", "secret-env", "config-file", "force", "reason", "yes"],
     actions: {
       deploy: { summary: "Deploy a service (default)" },
+      schema: { summary: "Print a service deploy configuration JSON Schema", options: ["adapter"] },
       status: { summary: "Show a service's status", args: ["id"] },
       delete: { summary: "Delete a service (asks first)", args: ["id"] }
     },
@@ -503,6 +507,18 @@ export function parseCommandLine(argv: string[]): ParsedLine {
   const notHereForAction = actionOptions && seen.find((name) => !actionOptions.includes(name) && !globalOptionSpecs[name]);
   if (notHereForAction) {
     throw usageError(`capsule ${path.join(" ")} does not take --${notHereForAction}.`, "unknown_option", { hint: helpHint(path) });
+  }
+  if (parsed.command === "service" && target.configFile !== undefined) {
+    if (action !== "deploy") throw usageError("--config-file requires service deploy.");
+    const profile = serviceDeployProfile(target.adapter);
+    if (!profile) {
+      throw usageError(`Select a deploy configuration adapter with --adapter. Supported adapters: ${serviceDeployProfileAdapters.join(", ")}.`);
+    }
+    const workload = seen.find((name) => ["name", "image", "port", "secret-env"].includes(name));
+    if (workload) throw usageError(`--config-file cannot be combined with --${workload}.`);
+    const allowed = ["adapter", "config-file", "policy-file", "receipt-file", ...profile.targetOptions];
+    const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
+    if (unsupported) throw usageError(`--${unsupported} is not used by ${String(target.adapter)} with --config-file.`);
   }
   const takesCommand = command.passthrough && (action === undefined || action === "run");
   if (parsed.passthrough.length > 0 && !takesCommand) {
