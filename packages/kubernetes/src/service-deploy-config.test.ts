@@ -24,6 +24,7 @@ describe("Kubernetes strict service deploy configuration", () => {
   it.each([
     { ports: [65536] },
     { ports: [] },
+    { ports: [8080, 8080] },
     { visibility: undefined },
     { visibility: "public" },
     { scale: { min: 1, max: 2 } },
