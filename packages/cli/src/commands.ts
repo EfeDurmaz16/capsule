@@ -138,7 +138,11 @@ export const commandSpecs: Record<string, CommandSpec> = {
   },
   sandbox: {
     summary: "Create a sandbox, run one command in it, then destroy it",
-    usage: ["sandbox [options] -- <command>...", "sandbox --adapter <docker|e2b> --config-file <file>", "sandbox schema --adapter <docker|e2b>"],
+    usage: [
+      "sandbox [options] -- <command>...",
+      "sandbox --adapter <docker|e2b|daytona> --config-file <file>",
+      "sandbox schema --adapter <docker|e2b|daytona>"
+    ],
     options: [...executionOptions, "config-file"],
     actions: { schema: { summary: "Print the sandbox config JSON Schema", options: ["adapter"] } },
     defaultAction: "run",
@@ -592,8 +596,8 @@ export function parseCommandLine(argv: string[]): ParsedLine {
     rejectBlankConfigTarget(profile.targetOptions, target);
   }
   if (parsed.command === "sandbox" && (action === "schema" || target.configFile !== undefined)) {
-    if (target.adapter !== "docker" && target.adapter !== "e2b") {
-      throw usageError("Select --adapter docker or e2b.");
+    if (target.adapter !== "docker" && target.adapter !== "e2b" && target.adapter !== "daytona") {
+      throw usageError("Select --adapter docker, e2b, or daytona.");
     }
     if (target.configFile !== undefined) {
       const allowed = ["adapter", "config-file", "policy-file", "receipt-file"];
