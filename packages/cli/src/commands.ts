@@ -48,7 +48,7 @@ entrypoint s <file> Edge entrypoint module
 environment-id s <id> Azure Container Apps environment id
 explain b - Show guidance for each capability
 force b - Overwrite files, or force a provider delete where supported
-function-name s <name> Lambda function name
+function-name s <name|arn> Lambda function name or ARN (optionally qualified)
 hard-delete b - Delete the Neon branch permanently
 id s <id> Resource or receipt id
 image s <image> Container image
@@ -187,14 +187,15 @@ export const commandSpecs: Record<string, CommandSpec> = {
     usage: [
       "job [run] --image <image> [options] [-- <command>...]",
       "job run --adapter kubernetes --config-file <file> [options]",
-      "job schema --adapter kubernetes [--json]",
+      "job run --adapter lambda --function-name <name|arn> --config-file <file> [options]",
+      "job schema --adapter <kubernetes|lambda> [--json]",
       "job status --id <id> [options]",
       "job cancel --id <id> [--reason <text>] [options]"
     ],
     options: [...executionOptions, "name", "id", "reason", "config-file"],
     actions: {
       run: { summary: "Run a job (default)" },
-      schema: { summary: "Print the Kubernetes Job run JSON Schema" },
+      schema: { summary: "Print the selected Job run JSON Schema" },
       status: { summary: "Show a job's status", args: ["id"] },
       cancel: { summary: "Cancel a job", args: ["id"] }
     },
@@ -588,14 +589,20 @@ export function parseCommandLine(argv: string[]): ParsedLine {
     }
   }
   if (parsed.command === "job" && (action === "schema" || target.configFile !== undefined)) {
-    if (target.adapter !== "kubernetes") throw usageError("Select --adapter kubernetes for job schema or --config-file.");
+    if (target.adapter !== "kubernetes" && target.adapter !== "lambda") {
+      throw usageError("Select --adapter kubernetes or lambda for job schema or --config-file.");
+    }
     if (target.configFile !== undefined) {
       if (action !== "run") throw usageError("--config-file requires job run.");
-      const allowed = ["adapter", "config-file", "policy-file", "receipt-file", ...kubernetesTargetOptions];
+      const targetOptions = target.adapter === "lambda" ? ["function-name", "region"] : kubernetesTargetOptions;
+      const allowed = ["adapter", "config-file", "policy-file", "receipt-file", ...targetOptions];
       const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
       if (unsupported) throw usageError(`--config-file cannot be combined with --${unsupported}.`);
       if (parsed.passthrough.length > 0) throw usageError("--config-file cannot be combined with a command after --.");
-      rejectBlankConfigTarget(kubernetesTargetOptions, target);
+      rejectBlankConfigTarget(targetOptions, target);
+      if (target.adapter === "lambda" && target.functionName === undefined) {
+        throw usageError("--function-name is required by lambda with --config-file.", "missing_value");
+      }
     }
   }
   const takesCommand = command.passthrough && (action === undefined || action === "run");
