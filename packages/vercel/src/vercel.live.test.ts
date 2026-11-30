@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { describe, expect, test } from "vitest";
 import { Capsule } from "@capsule-sdk/core";
 import { liveTest, liveTestGate } from "@capsule-sdk/test-utils";
@@ -25,7 +26,7 @@ describe("vercel live smoke", () => {
       expect(status.receipt?.metadata).toMatchObject({
         providerApiVersion: "v13",
         runtimeVersion: process.version,
-        adapterVersion: "0.1.1"
+        adapterVersion: manifest.version
       });
     },
     60_000

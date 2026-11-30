@@ -57,6 +57,7 @@ instance-type s <type> EC2 instance type
 kubeconfig s <file> Kubernetes kubeconfig path
 left=leftAdapter s <name> First provider to compare
 location s <region> Cloud Run or Azure location
+mode s <mode> Emulation evidence mode (model, provider-http, or runtime)
 name s <name> Resource name
 namespace s <name> Kubernetes namespace
 out-dir s <dir> Directory to write files into
@@ -113,6 +114,7 @@ const executionOptions = [...providerOptions, "policy-file", "receipt-file"];
 interface ActionSpec {
   summary: string;
   args?: string[];
+  options?: string[];
 }
 
 export interface CommandSpec {
@@ -138,7 +140,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
     summary: "Create a sandbox, run one command in it, then destroy it",
     usage: ["sandbox [options] -- <command>...", "sandbox --adapter <docker|e2b> --config-file <file>", "sandbox schema --adapter <docker|e2b>"],
     options: [...executionOptions, "config-file"],
-    actions: { schema: { summary: "Print the sandbox config JSON Schema" } },
+    actions: { schema: { summary: "Print the sandbox config JSON Schema", options: ["adapter"] } },
     defaultAction: "run",
     passthrough: true,
     examples: ['sandbox --adapter e2b -- node -e "console.log(1)"']
@@ -154,6 +156,16 @@ export const commandSpecs: Record<string, CommandSpec> = {
     usage: ["capabilities [--adapter <name>] [--explain]"],
     options: [...providerOptions, "explain"],
     examples: ["capabilities --adapter e2b", "capabilities --adapter kubernetes --namespace default --json"]
+  },
+  emulate: {
+    summary: "List and run offline provider scenarios",
+    usage: ["emulate list [--provider <name>]", "emulate run --provider <name> [--mode <mode>]"],
+    options: ["provider", "mode"],
+    actions: {
+      list: { summary: "List scenarios and available evidence modes", options: ["provider"] },
+      run: { summary: "Run one scenario in the selected mode (default: model)" }
+    },
+    examples: ["emulate list --json", "emulate run --provider vercel --mode model"]
   },
   doctor: {
     summary: "Check this machine: Node, Docker, and provider credentials",
@@ -194,7 +206,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
     options: [...executionOptions, "name", "id", "reason", "config-file"],
     actions: {
       run: { summary: "Run a job (default)" },
-      schema: { summary: "Print the Kubernetes Job run JSON Schema" },
+      schema: { summary: "Print the Kubernetes Job run JSON Schema", options: ["adapter"] },
       status: { summary: "Show a job's status", args: ["id"] },
       cancel: { summary: "Cancel a job", args: ["id"] }
     },
@@ -214,7 +226,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
     options: [...executionOptions, "name", "id", "port", "secret-env", "config-file", "force", "reason", "yes"],
     actions: {
       deploy: { summary: "Deploy a service (default)" },
-      schema: { summary: "Print a service deploy configuration JSON Schema" },
+      schema: { summary: "Print a service deploy configuration JSON Schema", options: ["adapter"] },
       status: { summary: "Show a service's status", args: ["id"] },
       delete: { summary: "Delete a service (asks first)", args: ["id"] }
     },
@@ -255,7 +267,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
     actions: {
       "branch-create": { summary: "Create a branch" },
       "branch-delete": { summary: "Delete a branch (asks first)" },
-      schema: { summary: "Print the branch create JSON Schema" }
+      schema: { summary: "Print the branch create JSON Schema", options: ["adapter"] }
     },
     examples: ["neon branch-create --project <id> --name pr-42", "neon branch-create --config-file branch.json"]
   },
@@ -524,9 +536,11 @@ export function parseCommandLine(argv: string[]): ParsedLine {
   if (typeof target.adapter === "string") target.adapter = canonicalAdapterName(target.adapter);
   const edgeSchema = parsed.command === "edge" && isEdgeSchema(target.name, positionals[0]);
   const action = edgeSchema ? "schema" : path[1];
-  if (action === "schema") {
-    const unsupported = seen.find((name) => name !== "adapter" && !globalOptionSpecs[name]);
-    if (unsupported) throw usageError(`capsule ${parsed.command} schema does not take --${unsupported}.`, "unknown_option");
+  const actionOptions = edgeSchema ? ["adapter"] : command.actions?.[action ?? ""]?.options;
+  const notHereForAction = actionOptions && seen.find((name) => !actionOptions.includes(name) && !globalOptionSpecs[name]);
+  if (notHereForAction) {
+    const commandPath = edgeSchema ? ["edge", "schema"] : path;
+    throw usageError(`capsule ${commandPath.join(" ")} does not take --${notHereForAction}.`, "unknown_option", { hint: helpHint(commandPath) });
   }
   if (parsed.command === "machine" && (action === "schema" || target.configFile !== undefined)) {
     if (target.adapter !== "fly") throw usageError("Select --adapter fly for machine schema or --config-file.");

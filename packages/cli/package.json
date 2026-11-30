@@ -14,7 +14,7 @@
     }
   },
   "scripts": {
-    "build": "tsup src/index.ts --format esm --minify --keep-names && tsc -p tsconfig.json --emitDeclarationOnly",
+    "build": "tsup src/index.ts --format esm --minify && tsc -p tsconfig.json --emitDeclarationOnly",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
@@ -27,6 +27,7 @@
     "@capsule-sdk/ec2": "workspace:*",
     "@capsule-sdk/ecs": "workspace:*",
     "@capsule-sdk/fly": "workspace:*",
+    "@capsule-sdk/gce": "workspace:*",
     "@capsule-sdk/kubernetes": "workspace:*",
     "@capsule-sdk/lambda": "workspace:*",
     "@capsule-sdk/mock": "workspace:*",
