@@ -138,12 +138,13 @@ With no adapter from a flag or the config, Capsule uses `docker`. An unknown ada
 
 ## Deploy a service from JSON
 
-Cloud Run, Azure Container Apps, and ECS publish a JSON Schema for their supported service deploy file. Use either `cloud-run` or `gcp.cloud-run` to discover the Cloud Run schema and deploy the same file. Schema discovery needs only the adapter name and works without provider credentials. Save the schema for editor completion or for a tool that produces configuration.
+Cloud Run, Azure Container Apps, ECS, and Kubernetes publish a JSON Schema for their supported service deploy file. Use either `cloud-run` or `gcp.cloud-run` to discover the Cloud Run schema and deploy the same file. Schema discovery needs only the adapter name and works without provider credentials. Save the schema for editor completion or for a tool that produces configuration.
 
 ```sh
 capsule service schema --adapter cloud-run --json > cloud-run.schema.json
 capsule service schema --adapter azure-container-apps --json > azure.schema.json
 capsule service schema --adapter aws.ecs --json > ecs.schema.json
+capsule service schema --adapter kubernetes --json > kubernetes.schema.json
 ```
 
 For Cloud Run, save this as `cloud-run.json`. Use an image that the project can pull. The port is the HTTP port inside the container. When using `secretEnv`, the Cloud Run service identity needs access to the referenced Secret Manager versions. A variable name can appear in either `env` or `secretEnv`.
@@ -191,9 +192,27 @@ capsule service deploy --config-file ecs.json --adapter aws.ecs \
 
 `ecs` and `aws.ecs` select the same adapter. The shared ECS adapter requires a container name for task operations. CreateService takes the container configuration from the task definition. Provide at least one subnet for the Fargate service. The CLI leaves task public IP assignment disabled, so the subnets need a route to the image registry. Use `--region` to override the AWS SDK region and repeat `--security-group` if needed. A successful create returns `deploying` while ECS starts the tasks. [Fargate task networking](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-tasks-services.html#fargate-task-networking)
 
-Set your normal provider credentials and target before deploying. See the [Cloud Run](real-provider-quickstarts.md#cloud-run), [Azure](real-provider-quickstarts.md#azure-container-apps), and [ECS](real-provider-quickstarts.md#ecsfargate) quickstarts. A deploy may create billable resources. The CLI validates the selected file before any provider request. Use either a deployment file or the workload flags `--name`, `--image`, `--port`, and `--secret-env`. Select the adapter explicitly. Its target flags and the shared policy and receipt flags can accompany a file.
+For Kubernetes, save this as `kubernetes.json`. The Deployment and Service use the same name and share the listed TCP ports. Each port must be unique, and one explicit visibility applies to every port. `internal` creates a `ClusterIP` Service. `external` requests `LoadBalancer`. The cluster's controller and networking determine whether a load balancer is provisioned and where it is reachable. Kubernetes normally allocates a NodePort for each LoadBalancer port. [Kubernetes Service types](https://kubernetes.io/docs/concepts/services-networking/service/#publishing-services-service-types) · [LoadBalancer NodePort allocation](https://kubernetes.io/docs/concepts/services-networking/service/#disabling-load-balancer-nodeport-allocation)
 
-SDK consumers can import `CloudRunServiceDeployConfig`, `cloudRunServiceDeployConfigSchema`, and `parseCloudRunServiceDeployConfig` from `@capsule-sdk/cloud-run`. The Azure equivalents are `AzureServiceDeployConfig`, `azureServiceDeployConfigSchema`, and `parseAzureServiceDeployConfig` from `@capsule-sdk/azure`. The ECS equivalents are `ECSServiceDeployConfig`, `ecsServiceDeployConfigSchema`, and `parseECSServiceDeployConfig` from `@capsule-sdk/ecs`. Each parser returns a spec for `capsule.service.deploy`. Each file profile covers the input fields in its schema. Use the existing SDK operation spec for additional supported options.
+```json
+{
+  "name": "api",
+  "image": "registry.example/my-api:1.0",
+  "visibility": "internal",
+  "ports": [8080, 9090]
+}
+```
+
+```sh
+capsule service deploy --config-file kubernetes.json --adapter kubernetes \
+  --kubeconfig "$KUBECONFIG_FILE" --context "$KUBE_CONTEXT" --namespace preview --json
+```
+
+Supply the cluster and credentials through the kubeconfig. `--context` selects the kubeconfig context. `--namespace` selects the target namespace and defaults to `default`.
+
+Set your normal provider credentials and target before deploying. See the [Cloud Run](real-provider-quickstarts.md#cloud-run), [Azure](real-provider-quickstarts.md#azure-container-apps), [ECS](real-provider-quickstarts.md#ecsfargate), and [Kubernetes](real-provider-quickstarts.md#kubernetes) quickstarts. A deploy may create billable resources. The CLI validates the selected file before any provider request. Use either a deployment file or the workload flags `--name`, `--image`, `--port`, and `--secret-env`. Select the adapter explicitly. Its target flags and the shared policy and receipt flags can accompany a file.
+
+SDK consumers can import `CloudRunServiceDeployConfig`, `cloudRunServiceDeployConfigSchema`, and `parseCloudRunServiceDeployConfig` from `@capsule-sdk/cloud-run`. The Azure equivalents are `AzureServiceDeployConfig`, `azureServiceDeployConfigSchema`, and `parseAzureServiceDeployConfig` from `@capsule-sdk/azure`. The ECS equivalents are `ECSServiceDeployConfig`, `ecsServiceDeployConfigSchema`, and `parseECSServiceDeployConfig` from `@capsule-sdk/ecs`. The Kubernetes equivalents are `KubernetesServiceDeployConfig`, `kubernetesServiceDeployConfigSchema`, and `parseKubernetesServiceDeployConfig` from `@capsule-sdk/kubernetes`. Each parser returns a spec for `capsule.service.deploy`. Each file profile covers the input fields in its schema. Use the existing SDK operation spec for additional supported options.
 
 ## gc
 
