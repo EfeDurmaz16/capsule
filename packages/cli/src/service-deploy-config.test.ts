@@ -123,6 +123,13 @@ globalThis.fetch = (input, init) => {
     });
     const unknownArgs = missingFileArgs.map((value) => (value === "gcp.cloud-run" ? "gcp.cloudrun" : value));
     await expect(invoke(unknownArgs, cloudAuth)).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining("Supported adapters") });
+    await writeFile(join(dir, "approval-policy.json"), JSON.stringify({ approvals: { required: true } }));
+    for (const args of [cloudArgs, qualifiedArgs]) {
+      await expect(invoke([...args, "--policy-file", "approval-policy.json"], cloudAuth)).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining("policy_denied")
+      });
+    }
     expect(requests).toEqual([]);
 
     const { receipt: canonicalReceipt, ...canonical } = JSON.parse((await invoke(cloudArgs, cloudAuth)).stdout);

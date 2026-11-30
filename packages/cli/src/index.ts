@@ -106,6 +106,7 @@ import {
   type ModeFlags,
   type Modes
 } from "./contract.js";
+import { emulationCatalog, emulationModes, isEmulationProvider } from "./emulate-catalog.js";
 
 function cloudRunSecretEnvironment(values: string[] | undefined): CloudRunServiceProviderOptions | undefined {
   if (!values?.length) return undefined;
@@ -156,6 +157,7 @@ interface ParsedArgs {
   secretEnv?: string[];
   projectId?: string;
   location?: string;
+  mode?: string;
   projectName?: string;
   target?: string;
   namespace?: string;
@@ -1966,6 +1968,8 @@ export function createShellCompletionScript(shell: ShellCompletionTarget): strin
   const providers = completionWordList(completionProviders);
   const adapters = completionWordList(completionAdapters);
   const comparable = completionWordList(completionComparableProviders);
+  const emulateProviders = completionWordList(emulationCatalog().providers.map(({ provider }) => provider));
+  const modes = completionWordList(Object.keys(emulationModes));
   const recipes = completionWordList(completionRecipes);
   const shells = completionWordList(completionShells);
   const flags = completionWordList(completionOptions);
@@ -1973,7 +1977,7 @@ export function createShellCompletionScript(shell: ShellCompletionTarget): strin
   if (shell === "bash") {
     return `# capsule bash completion
 _capsule_completions() {
-  local cur prev commands providers adapters comparable recipes shells flags
+  local cur prev commands providers adapters comparable recipes shells flags word
   COMPREPLY=()
   cur="\${COMP_WORDS[COMP_CWORD]}"
   prev="\${COMP_WORDS[COMP_CWORD-1]}"
@@ -1984,6 +1988,17 @@ _capsule_completions() {
   recipes="${recipes}"
   shells="${shells}"
   flags="${flags}"
+
+  for word in "\${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
+    [[ "$word" == -* ]] && continue
+    if [[ "$word" == emulate ]]; then
+      case "$prev" in
+        --provider) COMPREPLY=( $(compgen -W "${emulateProviders}" -- "$cur") ); return ;;
+        --mode) COMPREPLY=( $(compgen -W "${modes}" -- "$cur") ); return ;;
+      esac
+    fi
+    break
+  done
 
   case "$prev" in
     --adapter)
@@ -2021,11 +2036,20 @@ complete -F _capsule_completions capsule`;
     return `#compdef capsule
 
 _capsule() {
-  local -a commands providers adapters comparable recipes shells flags
+  local -a commands providers adapters comparable recipes shells flags modes
+  local word
   commands=(${commands})
   providers=(${providers})
   adapters=(${adapters})
   comparable=(${comparable})
+  for word in "\${words[@]:1}"; do
+    [[ "$word" == -* ]] && continue
+    if [[ "$word" == emulate ]]; then
+      providers=(${emulateProviders})
+      modes=(${modes})
+    fi
+    break
+  done
   recipes=(${recipes})
   shells=(${shells})
   flags=(${completionOptions.map((option) => `'${option}'`).join(" ")})
@@ -2043,6 +2067,7 @@ _capsule() {
         --adapter) _describe 'adapter' adapters ;;
         --left|--right) _describe 'provider' comparable ;;
         --provider) _describe 'provider' providers ;;
+        --mode) _describe 'mode' modes ;;
         --recipe) _describe 'recipe' recipes ;;
         completion) _describe 'shell' shells ;;
         *) _describe 'option' flags ;;
@@ -2058,13 +2083,15 @@ _capsule "$@"`;
     "complete -c capsule -f",
     ...completionCommands.map((command) => `complete -c capsule -n "__fish_use_subcommand" -a "${command}"`),
     `complete -c capsule -l adapter -xa "${adapters}"`,
-    `complete -c capsule -l provider -xa "${providers}"`,
+    `complete -c capsule -n "not __fish_seen_subcommand_from emulate" -l provider -xa "${providers}"`,
+    `complete -c capsule -n "__fish_seen_subcommand_from emulate" -l provider -xa "${emulateProviders}"`,
+    `complete -c capsule -n "__fish_seen_subcommand_from emulate; and __fish_seen_subcommand_from run" -l mode -xa "${modes}"`,
     `complete -c capsule -l left -xa "${comparable}"`,
     `complete -c capsule -l right -xa "${comparable}"`,
     `complete -c capsule -l recipe -xa "${recipes}"`,
     `complete -c capsule -n "__fish_seen_subcommand_from completion" -a "${shells}"`,
     ...completionOptions
-      .filter((option) => !["--adapter", "--provider", "--left", "--right", "--recipe"].includes(option))
+      .filter((option) => !["--adapter", "--provider", "--left", "--right", "--recipe", "--mode"].includes(option))
       .map((option) => `complete -c capsule -l ${fishLongOption(option)}`)
   ].join("\n");
 }
@@ -2957,6 +2984,45 @@ async function readOperationConfig<T>(path: string, label: string, parseConfig: 
   }
 }
 
+async function runEmulateCommand(parsed: ParsedArgs): Promise<void> {
+  const provider = parsed.provider;
+  if (provider !== undefined && !isEmulationProvider(provider)) {
+    throw usageError(`Unknown emulation provider "${provider}".`, "invalid_arguments", { next: ["capsule", "emulate", "list"] });
+  }
+
+  if (parsed.rest[0] === "list") {
+    const report = emulationCatalog(provider);
+    const rows = report.providers.map((entry) => [
+      entry.provider,
+      entry.operations.join(", "),
+      entry.providerHttpOperations.join(", "),
+      entry.evidence.runtime
+    ]);
+    printReport(parsed, report, formatTable(["Provider", "Model operations", "Provider HTTP operations", "Runtime"], rows));
+    return;
+  }
+
+  if (provider === undefined) {
+    throw usageError("Missing --provider.", "missing_value", { next: ["capsule", "emulate", "list"] });
+  }
+  const mode = parsed.mode ?? "model";
+  if (!Object.hasOwn(emulationModes, mode)) {
+    throw usageError(`Unknown emulation mode "${mode}". Use model, provider-http, or runtime.`);
+  }
+  if (mode === "runtime") {
+    throw new CliError("unsupported_capability", `${provider} has no ${mode} scenario.`, {
+      next: ["capsule", "emulate", "list", "--provider", provider]
+    });
+  }
+  if (mode === "provider-http") {
+    const { runIsolatedProviderHttp } = await import("./emulate-http.js");
+    printJson(await runIsolatedProviderHttp(provider));
+    return;
+  }
+  const { runModelScenario } = await import("./emulate-model.js");
+  printJson(await runModelScenario(provider));
+}
+
 export function cliVersion(): string {
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
   return pkg.version;
@@ -3019,6 +3085,10 @@ export async function main(argv: string[]): Promise<void> {
         cloudAdapterTargets.map(({ target, adapter, sdkPackage, cli }) => [target, cli ? adapter : "SDK only", sdkPackage])
       )
     );
+    return;
+  }
+  if (line.command === "emulate") {
+    await runEmulateCommand(line);
     return;
   }
   // Only a doctor run reports a broken capsule.config.json instead of failing on it.

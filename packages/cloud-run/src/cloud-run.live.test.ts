@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { describe, expect, test } from "vitest";
 import { Capsule } from "@capsule-sdk/core";
 import { liveResourceMetadata, liveTest, liveTestGate } from "@capsule-sdk/test-utils";
@@ -28,7 +29,7 @@ describe("cloud run live smoke", () => {
         providerApiVersion: "run.googleapis.com/v2",
         providerRegion: process.env.GOOGLE_CLOUD_RUN_LOCATION,
         runtimeVersion: process.version,
-        adapterVersion: "0.1.1"
+        adapterVersion: manifest.version
       });
     },
     60_000
@@ -70,7 +71,7 @@ describe("cloud run live smoke", () => {
         providerApiVersion: "run.googleapis.com/v2",
         providerRegion: process.env.GOOGLE_CLOUD_RUN_LOCATION,
         runtimeVersion: process.version,
-        adapterVersion: "0.1.1"
+        adapterVersion: manifest.version
       });
     },
     120_000
