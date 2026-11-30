@@ -52,7 +52,10 @@ function capsule(dir: string, args: string[], endpoint: string, apiKey = "fixtur
   });
 }
 
-it("runs strict E2B config through the pinned SDK and destroys after both exit outcomes", async () => {
+it("runs strict E2B config through the SDK and destroys after both exit outcomes", async () => {
+  // The frozen workspace SDK uses v1. Packed consumers can resolve a newer SDK within the existing range.
+  const useV2Create = process.env.CAPSULE_TEST_E2B_CREATE_V2 === "1";
+  const createPath = useV2Create ? "/v2/sandboxes" : "/sandboxes";
   const requests: { method?: string; path?: string; body: unknown }[] = [];
   let exitCode = 0;
   const server = createServer(async (request, response) => {
@@ -72,7 +75,7 @@ it("runs strict E2B config through the pinned SDK and destroys after both exit o
       return;
     }
     requests.push({ method, path, body: raw.length ? JSON.parse(raw.toString()) : undefined });
-    if (method === "POST" && path === "/sandboxes") {
+    if (method === "POST" && path === createPath) {
       response.writeHead(201, { "content-type": "application/json" });
       response.end(JSON.stringify({ sandboxID: "fixture-id", clientID: "fixture-client", envdVersion: "1.0.0", envdAccessToken: "fixture-envd-token" }));
       return;
@@ -118,8 +121,13 @@ it("runs strict E2B config through the pinned SDK and destroys after both exit o
       expect(requests.splice(0)).toEqual([
         {
           method: "POST",
-          path: "/sandboxes",
-          body: expect.objectContaining({ templateID: config.template, timeout: 2, secure: true, allow_internet_access: false })
+          path: createPath,
+          body: expect.objectContaining({
+            templateID: config.template,
+            timeout: 2,
+            allow_internet_access: false,
+            ...(useV2Create ? {} : { secure: true })
+          })
         },
         {
           method: "POST",
