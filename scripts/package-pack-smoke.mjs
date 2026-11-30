@@ -84,7 +84,7 @@ const packedSizeBudgetBytes = {
   "@capsule-sdk/vercel": 13 * kib,
   "@capsule-sdk/ai": 7 * kib,
   "@capsule-sdk/bridge-worker": 48 * kib,
-  "@capsule-sdk/cli": 33 * kib,
+  "@capsule-sdk/cli": 44 * kib,
   "@capsule-sdk/core": 61 * kib,
   "@capsule-sdk/presets": 7 * kib,
   "@capsule-sdk/preview": 14 * kib,
@@ -262,6 +262,30 @@ function smokeCliBin(fixtureDir) {
     if (schema.additionalProperties !== false || !schema.properties?.[field] || schema.required?.join(",") !== "name,image") {
       throw new Error(`Packed capsule CLI did not expose the ${adapter} service deployment schema.`);
     }
+  }
+
+  const modelOutput = run("pnpm", ["exec", "capsule", "emulate", "run", "--provider", "neon", "--mode", "model", "--json"], { cwd: fixtureDir });
+  const model = JSON.parse(modelOutput);
+  if (
+    model.provider !== "neon" ||
+    model.evidence !== "model" ||
+    model.operations?.join(",") !== "database.branchCreate,database.branchDelete" ||
+    model.cleanup !== "model-destroyed"
+  ) {
+    throw new Error("Packed capsule CLI did not complete the offline Neon model scenario.");
+  }
+
+  const httpOutput = run("pnpm", ["exec", "capsule", "emulate", "run", "--provider", "neon", "--mode", "provider-http", "--json"], { cwd: fixtureDir });
+  const http = JSON.parse(httpOutput);
+  if (
+    http.provider !== "neon" ||
+    http.evidence !== "provider-http" ||
+    (http.requests?.length ?? 0) < 2 ||
+    http.receipts?.length !== 2 ||
+    http.receipts.some((receipt) => receipt.supportLevel !== "emulated" || receipt.metadata?.providerEvidence !== "provider-http") ||
+    http.cleanup !== "emulator-destroyed"
+  ) {
+    throw new Error("Packed capsule CLI did not complete the Neon provider HTTP scenario with emulated receipts.");
   }
 }
 
