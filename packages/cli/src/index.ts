@@ -77,6 +77,8 @@ import {
   type PreviewResourceRecord
 } from "@capsule-sdk/preview";
 import type { CloudRunServiceProviderOptions } from "@capsule-sdk/cloud-run";
+import type { DockerSandboxConfig } from "@capsule-sdk/docker";
+import type { E2BSandboxConfig } from "@capsule-sdk/e2b";
 import { presetCatalog, type PresetCatalogEntry } from "@capsule-sdk/presets";
 import { jsonlReceiptStore } from "@capsule-sdk/store-jsonl";
 import {
@@ -3048,8 +3050,9 @@ export async function main(argv: string[]): Promise<void> {
     return;
   }
   if (line.command === "sandbox" && line.rest[0] === "schema") {
-    const { dockerSandboxConfigSchema } = await import("@capsule-sdk/docker");
-    printJson(dockerSandboxConfigSchema);
+    const schema =
+      line.adapter === "e2b" ? (await import("@capsule-sdk/e2b")).e2bSandboxConfigSchema : (await import("@capsule-sdk/docker")).dockerSandboxConfigSchema;
+    printJson(schema);
     return;
   }
   if (line.command === "job" && line.rest[0] === "schema") {
@@ -3449,13 +3452,26 @@ export async function main(argv: string[]): Promise<void> {
               image: parsed.image ?? "node:22",
               command: parsed.passthrough?.length ? parsed.passthrough : ["node", "-e", "console.log('hello from sandbox')"]
             }
-          : await readOperationConfig(parsed.configFile, "Docker sandbox config", (await import("@capsule-sdk/docker")).parseDockerSandboxConfig);
-      const { image, command: program } = config;
+          : await readOperationConfig<DockerSandboxConfig | E2BSandboxConfig>(
+              parsed.configFile,
+              "Sandbox config",
+              parsed.adapter === "e2b"
+                ? (await import("@capsule-sdk/e2b")).parseE2BSandboxConfig
+                : (await import("@capsule-sdk/docker")).parseDockerSandboxConfig
+            );
+      const spec = "template" in config ? { image: config.template, timeoutMs: config.timeoutMs } : { image: config.image };
+      const { command: program } = config;
       await withOwnedCapsule(parsed, async (capsule) => {
-        const sandbox = await capsule.sandbox.create({ image });
+        const sandbox = await capsule.sandbox.create(spec);
         try {
           const result = await sandbox.exec({ command: program });
-          process.exitCode = writeRun(modes, parsed, { adapter: capsule.adapterName(), image, command: program, status: "succeeded" }, result, result.receipt);
+          process.exitCode = writeRun(
+            modes,
+            parsed,
+            { adapter: capsule.adapterName(), image: spec.image, command: program, status: "succeeded" },
+            result,
+            result.receipt
+          );
         } finally {
           await sandbox.destroy();
         }

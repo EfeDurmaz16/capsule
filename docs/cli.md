@@ -172,6 +172,26 @@ The array is passed as the executable and its arguments, including empty argumen
 
 Use either a file or `--image` and the command after `--`. Select Docker explicitly for file mode. Shared policy and receipt flags can accompany the file. SDK consumers can import `DockerSandboxConfig`, `dockerSandboxConfigSchema`, and `parseDockerSandboxConfig` from `@capsule-sdk/docker`. Use the returned image with `capsule.sandbox.create` and the command with the sandbox's `exec` method.
 
+## Run an E2B sandbox from JSON
+
+Run `capsule sandbox schema --adapter e2b --json` to get the schema without E2B credentials or a project config. Save this as `sandbox.json` and set the `E2B_API_KEY` environment variable for the run.
+
+```json
+{
+  "template": "base",
+  "command": ["/bin/echo", "hello from E2B"],
+  "timeoutMs": 60000
+}
+```
+
+```sh
+capsule sandbox --adapter e2b --config-file sandbox.json --json
+```
+
+`template` is an E2B template ID or alias. The optional `timeoutMs` sets the sandbox lifetime. The pinned E2B client rounds it up to seconds, and E2B applies provider and account limits. Capsule preserves literal command arguments, returns the command exit code, and attempts to destroy the sandbox after execution. The JSON result retains the selected template in `job.image`.
+
+Use `--policy-file` to apply a Capsule policy and `--receipt-file` to save the receipt. Credentials and network settings belong to the provider environment and Capsule policy respectively. [E2B sandbox API](https://github.com/e2b-dev/e2b/blob/main/spec/openapi.yml)
+
 ## Submit a Kubernetes Job from JSON
 
 Run `capsule job schema --adapter kubernetes --json` to get the Job schema without a kubeconfig or provider credentials. Save this as `job.json`.
