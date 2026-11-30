@@ -734,6 +734,10 @@ class DockerSandbox implements Sandbox {
   }
 }
 
+const sandboxRecoveryOwnerLabel = "capsule_sandbox_owner";
+const containerId = /^[0-9a-f]{64}$/;
+const sandboxInspectFormat = `[{{json .Id}},{{json .Name}},{{json .Config.Image}},{{json .State.Status}},{{json .Created}},{{json (index .Config.Labels "${sandboxRecoveryOwnerLabel}")}}]`;
+
 const residualLabelKeys = [capsuleOwnerLabelKeys.operation, capsuleOwnerLabelKeys.job, dockerRunLabelKey] as const;
 
 /** Parses `docker ps` lines of id, operation, job, run label, state and creation time, tab-separated. */
@@ -780,6 +784,55 @@ export function docker(options: DockerAdapterOptions = {}): CapsuleAdapter {
       }
     },
     sandbox: {
+      recovery: {
+        ownerLabel: sandboxRecoveryOwnerLabel,
+        async scope(_spec, context) {
+          const result = await runner(["info", "--format", "{{.ID}}"], { timeoutMs: 5_000 });
+          if (result.exitCode !== 0) {
+            throw dockerCliError(`docker info failed while resolving sandbox ownership: ${result.stderr}`, result);
+          }
+          const engine = result.stdout.trim();
+          if (!/^[A-Za-z0-9:-]+$/.test(engine)) throw new AdapterExecutionError("Docker did not report a stable Engine ID.");
+          return JSON.stringify([engine, options.pull ?? "missing", context.policy.network?.mode === "none"]);
+        },
+        async observe(spec, owner, context) {
+          const listed = await runner(["ps", "-a", "--no-trunc", "--filter", `label=${sandboxRecoveryOwnerLabel}=${owner}`, "--format", "{{.ID}}"], {
+            timeoutMs: 20_000
+          });
+          if (listed.exitCode !== 0) {
+            throw dockerCliError(`docker ps failed while resolving sandbox ownership: ${listed.stderr}`, listed);
+          }
+          const ids = listed.stdout.trim().split(/\s+/);
+          const [id] = ids;
+          if (ids.length !== 1 || !id || !containerId.test(id)) return null;
+
+          const inspected = await runner(["inspect", "--type", "container", "--format", sandboxInspectFormat, id], { timeoutMs: 20_000 });
+          if (inspected.exitCode !== 0) {
+            if (isNoSuchContainer(inspected.stderr) || inspected.stderr.toLowerCase().includes("no such object")) return null;
+            throw dockerCliError(`docker inspect failed while resolving sandbox ownership: ${inspected.stderr}`, inspected);
+          }
+          const observed: unknown = JSON.parse(inspected.stdout);
+          if (!Array.isArray(observed)) return null;
+          const [actualId, name, image, state, createdAt, actualOwner] = observed;
+          if (
+            actualId !== id ||
+            name !== `/${spec.name}` ||
+            image !== spec.image ||
+            state !== "running" ||
+            actualOwner !== owner ||
+            typeof createdAt !== "string"
+          ) {
+            return null;
+          }
+          const handle: SandboxHandle = {
+            id,
+            provider,
+            createdAt,
+            metadata: { image, name: spec.name, exposedPorts: spec.exposedPorts ?? [] }
+          };
+          return new DockerSandbox(handle, context, runner);
+        }
+      },
       create: async (spec: CreateSandboxSpec, context: AdapterContext): Promise<Sandbox> => {
         await ensureDocker(checkAvailable);
         const startedAt = new Date();

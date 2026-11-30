@@ -3,6 +3,7 @@ import { PolicyViolationError, UnsupportedCapabilityError } from "./errors.js";
 import { explainSupportLevel, supportLevel, supports, type CapabilityPath } from "./capabilities.js";
 import { evaluatePolicy, mergeTimeout, redactError, redactSensitiveText, type PolicyInput } from "./policy.js";
 import { createReceipt } from "./receipts.js";
+import { recoverableSandbox } from "./sandbox-recovery.js";
 import { recoverableDeploy } from "./service-recovery.js";
 import { capsuleOperationTag } from "./idempotency.js";
 import { activeTraceFrame, inSpan, traceDigest, traceReceipt, type CapsuleTrace, type SpanAttributes } from "./tracing.js";
@@ -67,6 +68,8 @@ export interface CapsuleOptions {
   adapter: CapsuleAdapter;
   /** Local, durable SQLite file for service.deploy intents. Each deployment requires a stable idempotencyKey. */
   deploymentStatePath?: string;
+  /** Local SQLite file for durable sandbox.create. Each sandbox requires a stable idempotencyKey. */
+  sandboxStatePath?: string;
   policy?: CapsulePolicy;
   receipts?: boolean;
   receiptPersistence?: ReceiptPersistenceMode;
@@ -218,8 +221,10 @@ export class Capsule {
       }
     };
     this.sandbox = {
-      create: async (spec: CreateSandboxSpec) => {
+      create: async (input: CreateSandboxSpec) => {
         this.require("sandbox.create");
+        const path = this.options.sandboxStatePath;
+        const spec = path === undefined ? input : structuredClone(input);
         const policyInput = {
           env: spec.env,
           timeoutMs: spec.timeoutMs,
@@ -228,16 +233,26 @@ export class Capsule {
           resource: approvalResource("sandbox", { name: spec.name })
         };
         this.evaluateOperationPolicy("sandbox.create", policyInput);
-        if (!this.options.adapter.sandbox) {
-          throw new UnsupportedCapabilityError("sandbox.create");
-        }
+        const adapter = this.options.adapter.sandbox;
+        if (!adapter) throw new UnsupportedCapabilityError("sandbox.create");
         const runtime = this.contextRuntime({ ...policyInput, receiptScopes: sandboxCreateReceiptScope });
         await this.preflightReceiptPersistence();
         let sandbox: Sandbox;
         try {
-          sandbox = await this.runInContext(runtime.defaultOptions, () =>
-            this.options.adapter.sandbox!.create({ ...this.owned(spec), timeoutMs: mergeTimeout(this.options.policy, spec.timeoutMs) }, runtime.context)
-          );
+          sandbox = await this.runInContext(runtime.defaultOptions, () => {
+            const effective = { ...spec, timeoutMs: mergeTimeout(this.options.policy, spec.timeoutMs) };
+            return path === undefined
+              ? adapter.create(this.owned(effective), runtime.context)
+              : recoverableSandbox(
+                  path,
+                  this.options.adapter.provider,
+                  adapter,
+                  effective,
+                  this.options.owner?.job,
+                  () => this.owned(effective),
+                  runtime.context
+                );
+          });
         } catch (error) {
           throw redactError(error, spec.env, this.options.policy);
         }

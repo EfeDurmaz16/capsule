@@ -47,6 +47,9 @@ jobs:
       - name: Recover interrupted Cloud Run and ECS deployments on loopback
         run: node --test examples/dual-deploy/*.test.mjs
 
+      - name: Recover interrupted Docker sandboxes on loopback
+        run: node --test examples/sandbox-docker/durable.test.mjs
+
       - name: Release audit
         run: pnpm release:audit
 

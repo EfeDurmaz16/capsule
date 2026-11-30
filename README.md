@@ -100,13 +100,22 @@ pnpm add @capsule-sdk/core @capsule-sdk/docker
 
 For resumable Cloud Run and ECS service creation, set `deploymentStatePath` on `Capsule` and pass a stable `idempotencyKey` to `service.deploy`. Repeat the same call after an interruption. The SDK checks the existing service before returning its ready revision. Try the [local interruption example](examples/dual-deploy/README.md).
 
+For a resumable Docker sandbox, set `sandboxStatePath` on `Capsule` and call `sandbox.create` with a stable `idempotencyKey`, explicit name and digest-pinned image. Repeat the same call with the same private state file and trusted Docker Engine. Capsule returns the existing owned sandbox after observing it running. If the container is missing, stopped or ambiguous, Capsule reports an unresolved outcome and does not create or start another container.
+
+```ts
+const capsule = new Capsule({ adapter: docker(), sandboxStatePath: "./private/intents.sqlite" });
+const sandbox = await capsule.sandbox.create({ name: "worker", image: imageDigest, idempotencyKey: "worker-1" });
+```
+
+The state file is local SQLite. Use a private directory on a filesystem that supports SQLite locking, and keep the adapter's Engine target stable while a call is running. An intent claimed before a crash can remain unresolved even if the provider never accepted the request. Preserve the file and use the same call to observe again. The [Docker example](examples/sandbox-docker/durable.mjs) uses an image already on the Engine.
+
 Install only the adapters you use. `@capsule-sdk/mock` is for tests and examples; it never calls real provider APIs. The full release gate is tracked in [release operations](docs/release-rollback.md).
 
 ### Verification status
 
 Honest accounting of what has actually been exercised:
 
-- Every adapter passes the shared guard-only contract checks (capability declarations and fail-closed unsupported paths) plus unit tests against fake clients and the installed SDK exception classes; nothing in CI talks to a cloud provider, and no provider emulator is used.
+- Every adapter passes the shared guard-only contract checks (capability declarations and fail-closed unsupported paths) plus unit tests against fake clients and the installed SDK exception classes; nothing in CI talks to a cloud provider. Docker sandbox and Cloud Run and ECS service recovery tests use loopback provider fixtures.
 - Docker is the one provider exercised for real: CI runs the bridge worker's Docker profile against the runner's engine on a digest-pinned busybox (`pnpm bridge:docker-smoke --require`, the `bridge-docker-smoke` job), and the adapter has a runnable local end-to-end check (`pnpm --filter @capsule-sdk/example-sandbox-docker e2e`) covering sandbox create, exec, files, job run, receipts, and cleanup against a local daemon.
 - The cloud adapters (E2B, Daytona, Modal, Cloud Run, Cloudflare, Vercel, Neon, Kubernetes, Lambda, ECS, EC2, Fly, Azure Container Apps) implement the real provider APIs but have not yet been verified against live accounts. Each has a gated live test (see [live tests](docs/live-tests.md)) and an open tracking issue labeled `needs-verification`; treat those adapters as unverified until their issue closes with live evidence.
 
