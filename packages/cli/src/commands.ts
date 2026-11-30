@@ -136,9 +136,13 @@ export const commandSpecs: Record<string, CommandSpec> = {
   },
   sandbox: {
     summary: "Create a sandbox, run one command in it, then destroy it",
-    usage: ["sandbox [options] -- <command>...", "sandbox --adapter docker --config-file <file> [options]", "sandbox schema --adapter docker [--json]"],
+    usage: [
+      "sandbox [options] -- <command>...",
+      "sandbox --adapter <docker|e2b> --config-file <file> [options]",
+      "sandbox schema --adapter <docker|e2b> [--json]"
+    ],
     options: [...executionOptions, "config-file"],
-    actions: { schema: { summary: "Print the Docker sandbox configuration JSON Schema" } },
+    actions: { schema: { summary: "Print the sandbox configuration JSON Schema" } },
     defaultAction: "run",
     passthrough: true,
     examples: ['sandbox --adapter e2b -- node -e "console.log(1)"']
@@ -525,7 +529,9 @@ export function parseCommandLine(argv: string[]): ParsedLine {
     rejectBlankConfigTarget(profile.targetOptions, target);
   }
   if (parsed.command === "sandbox" && (action === "schema" || target.configFile !== undefined)) {
-    if (target.adapter !== "docker") throw usageError("Select --adapter docker for sandbox schema or --config-file.");
+    if (target.adapter !== "docker" && target.adapter !== "e2b") {
+      throw usageError("Select --adapter docker or e2b.");
+    }
     if (target.configFile !== undefined) {
       const allowed = ["adapter", "config-file", "policy-file", "receipt-file"];
       const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);

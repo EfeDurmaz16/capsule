@@ -641,6 +641,9 @@ Exports:
 - `e2b` (function)
 - `E2BAdapterOptions` (interface)
 - `e2bCapabilities` (const)
+- `E2BSandboxConfig` (interface)
+- `e2bSandboxConfigSchema` (const)
+- `parseE2BSandboxConfig` (function)
 
 ## @capsule-sdk/ec2
 
