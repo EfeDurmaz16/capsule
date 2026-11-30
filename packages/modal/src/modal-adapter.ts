@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { isIP } from "node:net";
 import { Image, ModalClient } from "modal";
 import {
@@ -105,7 +106,7 @@ const unansweredGrpcStatuses = new Set([1, 2, 4, 14]);
 
 const provider = "modal";
 const adapter = "modal";
-const adapterVersion = "0.1.1";
+const adapterVersion = manifest.version;
 
 export const modalCapabilities: CapabilityMap = {
   sandbox: {

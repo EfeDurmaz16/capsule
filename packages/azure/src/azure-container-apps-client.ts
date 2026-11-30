@@ -53,6 +53,28 @@ export type AzureDeleteOutcome = "deleted" | "already-absent";
 
 const maxErrorBodyBytes = 64 * 1024;
 
+export function resolveAzureContainerAppsTarget(options: AzureContainerAppsClientOptions, environment = process.env) {
+  const subscriptionId = options.subscriptionId ?? environment.AZURE_SUBSCRIPTION_ID;
+  const resourceGroupName = options.resourceGroupName ?? environment.AZURE_RESOURCE_GROUP;
+  if (!subscriptionId) throw new AdapterExecutionError("Azure Container Apps adapter requires subscriptionId or AZURE_SUBSCRIPTION_ID.");
+  if (!resourceGroupName) throw new AdapterExecutionError("Azure Container Apps adapter requires resourceGroupName or AZURE_RESOURCE_GROUP.");
+  return {
+    subscriptionId,
+    resourceGroupName,
+    apiVersion: options.apiVersion ?? "2025-07-01",
+    baseUrl: options.baseUrl ?? "https://management.azure.com"
+  };
+}
+
+export function azureContainerAppsResourcePath(
+  target: Pick<AzureContainerAppsClient, "subscriptionId" | "resourceGroupName" | "apiVersion">,
+  kind: "containerApps" | "jobs",
+  name: string,
+  suffix = ""
+): string {
+  return `/subscriptions/${encodeURIComponent(target.subscriptionId)}/resourceGroups/${encodeURIComponent(target.resourceGroupName)}/providers/Microsoft.App/${kind}/${encodeURIComponent(name)}${suffix}?api-version=${encodeURIComponent(target.apiVersion)}`;
+}
+
 export class AzureContainerAppsClient {
   readonly subscriptionId: string;
   readonly resourceGroupName: string;
@@ -63,21 +85,18 @@ export class AzureContainerAppsClient {
 
   constructor(private readonly options: AzureContainerAppsClientOptions = {}) {
     const accessToken = options.accessToken ?? process.env.AZURE_ACCESS_TOKEN;
-    const subscriptionId = options.subscriptionId ?? process.env.AZURE_SUBSCRIPTION_ID;
-    const resourceGroupName = options.resourceGroupName ?? process.env.AZURE_RESOURCE_GROUP;
     if (!accessToken) throw new AdapterExecutionError("Azure Container Apps adapter requires accessToken or AZURE_ACCESS_TOKEN.");
-    if (!subscriptionId) throw new AdapterExecutionError("Azure Container Apps adapter requires subscriptionId or AZURE_SUBSCRIPTION_ID.");
-    if (!resourceGroupName) throw new AdapterExecutionError("Azure Container Apps adapter requires resourceGroupName or AZURE_RESOURCE_GROUP.");
+    const target = resolveAzureContainerAppsTarget(options);
     this.accessToken = accessToken;
-    this.subscriptionId = subscriptionId;
-    this.resourceGroupName = resourceGroupName;
-    this.apiVersion = options.apiVersion ?? "2025-07-01";
-    this.baseUrl = options.baseUrl ?? "https://management.azure.com";
+    this.subscriptionId = target.subscriptionId;
+    this.resourceGroupName = target.resourceGroupName;
+    this.apiVersion = target.apiVersion;
+    this.baseUrl = target.baseUrl;
     this.fetchImpl = options.fetch ?? globalThis.fetch;
   }
 
   resourcePath(kind: "containerApps" | "jobs", name: string, suffix = ""): string {
-    return `/subscriptions/${encodeURIComponent(this.subscriptionId)}/resourceGroups/${encodeURIComponent(this.resourceGroupName)}/providers/Microsoft.App/${kind}/${encodeURIComponent(name)}${suffix}?api-version=${encodeURIComponent(this.apiVersion)}`;
+    return azureContainerAppsResourcePath(this, kind, name, suffix);
   }
 
   jobExecutionPath(jobName: string, executionName: string, suffix = ""): string {
