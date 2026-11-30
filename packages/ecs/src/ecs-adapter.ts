@@ -42,6 +42,7 @@ import {
   type ServiceStatusResult,
   type ServiceStatusSpec
 } from "@capsule-sdk/core";
+import { defaultServiceDesiredCount } from "./service-deploy-config.js";
 
 interface ECSClientLike {
   send(
@@ -667,7 +668,7 @@ export function ecs(options: ECSAdapterOptions): CapsuleAdapter {
             serviceName: spec.name,
             taskDefinition: options.taskDefinition,
             launchType: options.launchType ?? "FARGATE",
-            desiredCount: spec.scale?.min ?? 1,
+            desiredCount: spec.scale?.min ?? defaultServiceDesiredCount,
             networkConfiguration: networkConfiguration(options),
             tags: tags(spec.labels, spec.idempotencyKey, "service.deploy")
           })
