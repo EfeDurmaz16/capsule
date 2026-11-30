@@ -1,7 +1,7 @@
 // One table drives parsing, help and shell completion. Every command lists the options it reads; any
 // other option, an unknown command or action, or an extra argument is a usage error before any work.
 import { parseArgs } from "node:util";
-import { serviceDeployProfile, serviceDeployProfileAdapters } from "./adapters.js";
+import { canonicalAdapterName, serviceDeployProfile, serviceDeployProfileAdapters } from "./adapters.js";
 import { usageError } from "./contract.js";
 
 type Kind = "string" | "array" | "boolean" | "number";
@@ -297,11 +297,14 @@ export const commandSpecs: Record<string, CommandSpec> = {
     examples: ["examples run capability-check --dry-run"]
   },
   adapter: {
-    summary: "Scaffold a new adapter package",
-    usage: ["adapter scaffold <provider> --domain <domain> [--out-dir <dir>] [--force]"],
+    summary: "Discover adapter namespaces or scaffold a package",
+    usage: ["adapter namespaces [--json]", "adapter scaffold <provider> --domain <domain> [--out-dir <dir>] [--force]"],
     options: ["provider", "name", "domain", "out-dir", "force"],
-    actions: { scaffold: { summary: "Write the package files", args: ["provider"] } },
-    examples: ["adapter scaffold acme --domain sandbox"]
+    actions: {
+      namespaces: { summary: "List qualified cloud targets and CLI availability" },
+      scaffold: { summary: "Write the package files", args: ["provider"] }
+    },
+    examples: ["adapter namespaces --json", "adapter scaffold acme --domain sandbox"]
   },
   "live-test": {
     summary: "Plan or validate live provider tests",
@@ -502,6 +505,8 @@ export function parseCommandLine(argv: string[]): ParsedLine {
     const where = command.passthrough ? " Put the command to run after --." : "";
     throw usageError(`Unexpected argument "${extra}" for capsule ${path.join(" ")}.${where}`, "invalid_arguments", { hint: helpHint(path) });
   }
+  // Resolve explicit names before any provider-specific argument checks or discovery.
+  if (typeof target.adapter === "string") target.adapter = canonicalAdapterName(target.adapter);
   const action = path[1];
   const actionOptions = action === undefined ? undefined : command.actions?.[action]?.options;
   const notHereForAction = actionOptions && seen.find((name) => !actionOptions.includes(name) && !globalOptionSpecs[name]);

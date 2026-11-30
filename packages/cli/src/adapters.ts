@@ -26,6 +26,23 @@ export const providerAdapterNames = [
 
 export type ProviderAdapterName = (typeof providerAdapterNames)[number];
 
+export const cloudAdapterTargets = [
+  { target: "aws.ec2", adapter: "ec2", sdkPackage: "@capsule-sdk/ec2", cli: true },
+  { target: "aws.ecs", adapter: "ecs", sdkPackage: "@capsule-sdk/ecs", cli: true },
+  { target: "aws.lambda", adapter: "lambda", sdkPackage: "@capsule-sdk/lambda", cli: true },
+  { target: "gcp.cloud-run", adapter: "cloud-run", sdkPackage: "@capsule-sdk/cloud-run", cli: true },
+  { target: "gcp.gce", adapter: "gce", sdkPackage: "@capsule-sdk/gce", cli: false }
+] as const satisfies readonly (
+  { target: string; adapter: ProviderAdapterName; sdkPackage: string; cli: true } | { target: string; adapter: string; sdkPackage: string; cli: false }
+)[];
+
+export const cliAdapterAliases = cloudAdapterTargets.filter((entry) => entry.cli).map((entry) => entry.target);
+
+export function canonicalAdapterName(name: string): string {
+  const target = cloudAdapterTargets.find((entry) => entry.target === name);
+  return target?.cli ? target.adapter : name;
+}
+
 export function isProviderAdapterName(value: string): value is ProviderAdapterName {
   return (providerAdapterNames as readonly string[]).includes(value);
 }

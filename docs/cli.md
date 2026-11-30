@@ -155,7 +155,7 @@ With no adapter from a flag or the config, Capsule uses `docker`. An unknown ada
 
 ## Deploy a service from JSON
 
-Cloud Run and Azure Container Apps publish a JSON Schema for their supported service deploy file. Schema discovery needs only the adapter name and works without provider credentials. Save the schema for editor completion or for a tool that produces configuration.
+Cloud Run and Azure Container Apps publish a JSON Schema for their supported service deploy file. Use either `cloud-run` or `gcp.cloud-run` to discover the Cloud Run schema and deploy the same file. Schema discovery needs only the adapter name and works without provider credentials. Save the schema for editor completion or for a tool that produces configuration.
 
 ```sh
 capsule service schema --adapter cloud-run --json > cloud-run.schema.json
@@ -212,6 +212,17 @@ On an adapter that can list what it labelled (Docker today), `run`, `job run` an
 `gc --dry-run` only reports. Without it, `gc` prints the report to stderr and asks; without a terminal it needs `--yes` (exit 2, `action_required`). The answer covers the resources shown: each removal gets its own grant, made then, valid for 60 seconds, scoped to `sandbox.destroy` alone and that one resource. A grant that allows anything else (a create, `edge.version`, `service.update`) is refused, so the grant that made or changed something never removes it. Every removal writes a `sandbox.destroy` receipt with `metadata.gc` (the owner verdict) and `metadata.reason` (`--reason`), and counts as `removed` only when a second listing no longer shows it; otherwise it is `unconfirmed`. Job containers are reported and `skipped`. Without `--dry-run`, `gc` then deletes every lease on this machine for this adapter whose job ended or whose process is gone and that has nothing listed any more: its resources were removed, or it failed or was killed before it created anything. Exit 1 (`cleanup_failed`) when any residual is `denied`, `failed` or `unconfirmed`.
 
 A reused process id reads as `live`, so a resource can be kept that could have gone; it is never the other way round.
+
+## Cloud adapter namespaces
+
+Run `capsule adapter namespaces` to discover qualified AWS and Google Cloud targets. Add `--json` to read each target's CLI availability and SDK package.
+
+```sh
+capsule adapter namespaces --json
+capsule capabilities --adapter gcp.cloud-run --json
+```
+
+`aws.ec2`, `aws.ecs`, `aws.lambda`, and `gcp.cloud-run` are accepted in `--adapter` and in the `adapter` field in `capsule.config.json`. They select the same service adapter as `ec2`, `ecs`, `lambda`, and `cloud-run`. Reports, receipts, and generated project configuration use the existing service adapter names. Discovery lists `gcp.gce` with its SDK package. Use `@capsule-sdk/gce` to run that adapter.
 
 ## doctor
 

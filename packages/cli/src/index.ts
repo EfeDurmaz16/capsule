@@ -80,6 +80,9 @@ import type { CloudRunServiceProviderOptions } from "@capsule-sdk/cloud-run";
 import { presetCatalog, type PresetCatalogEntry } from "@capsule-sdk/presets";
 import { jsonlReceiptStore } from "@capsule-sdk/store-jsonl";
 import {
+  canonicalAdapterName,
+  cliAdapterAliases,
+  cloudAdapterTargets,
   dockerAvailableLazy,
   isProviderAdapterName,
   loadProviderAdapter,
@@ -613,6 +616,8 @@ const completionCommands = Object.keys(commandSpecs);
 const completionOptions = [...Object.keys(optionSpecs), ...Object.keys(globalOptionSpecs)].sort().map((name) => `--${name}`);
 
 const completionProviders = [...comparableProviders, ...Object.keys(mockAdapterFactories)].sort();
+const completionAdapters = [...completionProviders, ...cliAdapterAliases].sort();
+const completionComparableProviders = [...comparableProviders, ...cliAdapterAliases].sort();
 const completionRecipes = ["sandbox", "agent-code-execution", "preview-web-db", "edge-web", "service-api", "machine"] as const;
 const completionShells = ["bash", "zsh", "fish"] as const;
 
@@ -1479,7 +1484,7 @@ const previewAdapterOptionKeys = new Set<keyof ParsedArgs>([
 ]);
 
 function parsedArgsFromPreviewAdapterConfig(adapter: string, options: Record<string, unknown> | undefined): ParsedArgs {
-  const parsed: ParsedArgs = { adapter, adapterSource: "preview", rest: [] };
+  const parsed: ParsedArgs = { adapter: canonicalAdapterName(adapter), adapterSource: "preview", rest: [] };
   for (const [key, value] of Object.entries(options ?? {})) {
     if (!previewAdapterOptionKeys.has(key as keyof ParsedArgs)) {
       throw invalidConfig(`Unsupported preview adapter option "${key}" for ${adapter}.`);
@@ -1910,6 +1915,8 @@ async function createPreviewDestroyReport(parsed: ParsedArgs, beforeCleanup: (co
 
 // Async because provider adapters are loaded on demand (see adapters.ts).
 export async function compareProviderCapabilities(leftProvider: string, rightProvider: string): Promise<ProviderCapabilityComparison> {
+  leftProvider = canonicalAdapterName(leftProvider);
+  rightProvider = canonicalAdapterName(rightProvider);
   assertComparableProvider(leftProvider);
   assertComparableProvider(rightProvider);
   const leftCapabilities = (await createCapsuleForCapabilityInspection(leftProvider)).capabilities();
@@ -1957,6 +1964,8 @@ function isShellCompletionTarget(value: string | undefined): value is ShellCompl
 export function createShellCompletionScript(shell: ShellCompletionTarget): string {
   const commands = completionWordList(completionCommands);
   const providers = completionWordList(completionProviders);
+  const adapters = completionWordList(completionAdapters);
+  const comparable = completionWordList(completionComparableProviders);
   const emulateProviders = completionWordList(emulationCatalog().providers.map(({ provider }) => provider));
   const modes = completionWordList(Object.keys(emulationModes));
   const recipes = completionWordList(completionRecipes);
@@ -1966,12 +1975,14 @@ export function createShellCompletionScript(shell: ShellCompletionTarget): strin
   if (shell === "bash") {
     return `# capsule bash completion
 _capsule_completions() {
-  local cur prev commands providers recipes shells flags word
+  local cur prev commands providers adapters comparable recipes shells flags word
   COMPREPLY=()
   cur="\${COMP_WORDS[COMP_CWORD]}"
   prev="\${COMP_WORDS[COMP_CWORD-1]}"
   commands="${commands}"
   providers="${providers}"
+  adapters="${adapters}"
+  comparable="${comparable}"
   recipes="${recipes}"
   shells="${shells}"
   flags="${flags}"
@@ -1988,7 +1999,15 @@ _capsule_completions() {
   done
 
   case "$prev" in
-    --adapter|--provider|--left|--right)
+    --adapter)
+      COMPREPLY=( $(compgen -W "$adapters" -- "$cur") )
+      return
+      ;;
+    --left|--right)
+      COMPREPLY=( $(compgen -W "$comparable" -- "$cur") )
+      return
+      ;;
+    --provider)
       COMPREPLY=( $(compgen -W "$providers" -- "$cur") )
       return
       ;;
@@ -2015,10 +2034,12 @@ complete -F _capsule_completions capsule`;
     return `#compdef capsule
 
 _capsule() {
-  local -a commands providers recipes shells flags modes
+  local -a commands providers adapters comparable recipes shells flags modes
   local word
   commands=(${commands})
   providers=(${providers})
+  adapters=(${adapters})
+  comparable=(${comparable})
   for word in "\${words[@]:1}"; do
     [[ "$word" == -* ]] && continue
     if [[ "$word" == emulate ]]; then
@@ -2041,7 +2062,9 @@ _capsule() {
       ;;
     arg)
       case \${words[CURRENT-1]} in
-        --adapter|--provider|--left|--right) _describe 'provider' providers ;;
+        --adapter) _describe 'adapter' adapters ;;
+        --left|--right) _describe 'provider' comparable ;;
+        --provider) _describe 'provider' providers ;;
         --mode) _describe 'mode' modes ;;
         --recipe) _describe 'recipe' recipes ;;
         completion) _describe 'shell' shells ;;
@@ -2057,12 +2080,12 @@ _capsule "$@"`;
     "# capsule fish completion",
     "complete -c capsule -f",
     ...completionCommands.map((command) => `complete -c capsule -n "__fish_use_subcommand" -a "${command}"`),
-    `complete -c capsule -l adapter -xa "${providers}"`,
+    `complete -c capsule -l adapter -xa "${adapters}"`,
     `complete -c capsule -n "not __fish_seen_subcommand_from emulate" -l provider -xa "${providers}"`,
     `complete -c capsule -n "__fish_seen_subcommand_from emulate" -l provider -xa "${emulateProviders}"`,
     `complete -c capsule -n "__fish_seen_subcommand_from emulate; and __fish_seen_subcommand_from run" -l mode -xa "${modes}"`,
-    `complete -c capsule -l left -xa "${providers}"`,
-    `complete -c capsule -l right -xa "${providers}"`,
+    `complete -c capsule -l left -xa "${comparable}"`,
+    `complete -c capsule -l right -xa "${comparable}"`,
     `complete -c capsule -l recipe -xa "${recipes}"`,
     `complete -c capsule -n "__fish_seen_subcommand_from completion" -a "${shells}"`,
     ...completionOptions
@@ -2736,7 +2759,7 @@ async function createCapsuleForCapabilityInspection(provider: string): Promise<C
 
 function assertComparableProvider(provider: string): void {
   if (!(comparableProviders as readonly string[]).includes(provider)) {
-    throw usageError(`Unknown provider "${provider}". Comparable providers: ${comparableProviders.join(", ")}`);
+    throw usageError(`Unknown provider "${provider}". Comparable providers: ${completionComparableProviders.join(", ")}`);
   }
 }
 
@@ -2758,7 +2781,7 @@ export function applyCapsuleConfig(parsed: ParsedArgs, config: CapsuleConfigFile
   assertCapsuleConfigShape(config);
   const resolved: ParsedArgs = { ...parsed };
   if (resolved.adapter === undefined && typeof config.adapter === "string") {
-    resolved.adapter = config.adapter;
+    resolved.adapter = canonicalAdapterName(config.adapter);
     resolved.adapterSource = "config";
   }
   if (resolved.policyFile === undefined && typeof config.policyFile === "string") {
@@ -2827,7 +2850,7 @@ function resolveExecutionAdapterName(parsed: ParsedArgs): string {
   if (!executionAdapterNames().includes(parsed.adapter)) {
     const shown = parsed.adapter.length > 64 ? `${parsed.adapter.slice(0, 64)}...` : parsed.adapter;
     throw usageError(
-      `Unknown adapter ${JSON.stringify(shown)} (from ${adapterSelectionSourceLabels[parsed.adapterSource ?? "flag"]}). Valid adapters: ${executionAdapterNames().join(", ")}.`,
+      `Unknown adapter ${JSON.stringify(shown)} (from ${adapterSelectionSourceLabels[parsed.adapterSource ?? "flag"]}). Valid adapters: ${completionAdapters.join(", ")}.`,
       "unknown_adapter"
     );
   }
@@ -3025,6 +3048,17 @@ export async function main(argv: string[]): Promise<void> {
     printJson((await requireServiceDeployProfile(line.adapter)).schema);
     return;
   }
+  if (line.command === "adapter" && line.rest[0] === "namespaces") {
+    printReport(
+      line,
+      { targets: cloudAdapterTargets },
+      formatTable(
+        ["Target", "CLI name", "SDK package"],
+        cloudAdapterTargets.map(({ target, adapter, sdkPackage, cli }) => [target, cli ? adapter : "SDK only", sdkPackage])
+      )
+    );
+    return;
+  }
   if (line.command === "emulate") {
     await runEmulateCommand(line);
     return;
@@ -3037,6 +3071,12 @@ export async function main(argv: string[]): Promise<void> {
     return undefined;
   });
   const parsed = applyCapsuleConfig(line, config);
+  if (parsed.adapter !== undefined) {
+    const sdkTarget = cloudAdapterTargets.find((entry) => !entry.cli && entry.target === parsed.adapter);
+    if (sdkTarget) {
+      throw usageError(`Adapter "${sdkTarget.target}" is SDK-only. Use ${sdkTarget.sdkPackage}.`, "unknown_adapter");
+    }
+  }
   const command = ["capsule", ...argv];
 
   switch (parsed.command) {
@@ -3200,7 +3240,7 @@ export async function main(argv: string[]): Promise<void> {
     case "adapter": {
       const action = parsed.rest[0];
       if (action !== "scaffold") {
-        throw usageError("Unknown adapter command. Use scaffold.", "unknown_command");
+        throw usageError("Unknown adapter command. Use namespaces or scaffold.", "unknown_command");
       }
       const provider = parsed.rest[1] ?? parsed.provider ?? parsed.name;
       if (!provider) {
