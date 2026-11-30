@@ -82,6 +82,8 @@ export interface CloudRunCondition {
 
 export interface CloudRunService {
   name: string;
+  etag?: string;
+  template?: { containers?: unknown };
   uri?: string;
   reconciling?: boolean;
   terminalCondition?: CloudRunCondition;
@@ -141,6 +143,18 @@ export interface CloudLoggingListEntriesResponse {
   nextPageToken?: string;
 }
 
+export const defaultCloudRunBaseUrl = "https://run.googleapis.com/v2";
+
+export function cloudRunServiceCreateRequest(parent: string, serviceId: string, body: unknown) {
+  return {
+    method: "POST",
+    path: `/${parent}/services`,
+    query: { serviceId },
+    body,
+    hideErrorBody: true
+  };
+}
+
 export class CloudRunClient {
   readonly projectId: string;
   readonly location: string;
@@ -158,7 +172,7 @@ export class CloudRunClient {
     }
     this.projectId = options.projectId;
     this.location = options.location;
-    this.baseUrl = options.baseUrl ?? "https://run.googleapis.com/v2";
+    this.baseUrl = options.baseUrl ?? defaultCloudRunBaseUrl;
     this.loggingBaseUrl = options.loggingBaseUrl ?? "https://logging.googleapis.com/v2";
     this.fetchImpl = options.fetch ?? globalThis.fetch;
     this.accessToken = options.accessToken;
@@ -232,13 +246,7 @@ export class CloudRunClient {
   }
 
   async createService(serviceId: string, body: unknown): Promise<CloudRunOperation> {
-    return await this.request<CloudRunOperation>({
-      method: "POST",
-      path: `/${this.parent()}/services`,
-      query: { serviceId },
-      body,
-      hideErrorBody: true
-    });
+    return await this.request<CloudRunOperation>(cloudRunServiceCreateRequest(this.parent(), serviceId, body));
   }
 
   async getService(name: string): Promise<CloudRunService> {
@@ -251,7 +259,8 @@ export class CloudRunClient {
       path: `/${name}`,
       query: { updateMask: updateMask.join(","), forceNewRevision: options.forceNewRevision },
       body,
-      hideErrorBody: true
+      hideErrorBody: true,
+      reportLostResponse: true
     });
   }
 
@@ -374,6 +383,8 @@ export class CloudRunClient {
     idempotent?: boolean;
     /** Service diagnostics may echo inline environment values. */
     hideErrorBody?: boolean;
+    /** A service PATCH may have committed without a complete HTTP response. */
+    reportLostResponse?: boolean;
     signal?: AbortSignal;
     timeoutMs?: number;
   }): Promise<T> {
@@ -411,17 +422,21 @@ export class CloudRunClient {
         { timeoutMs, error }
       );
     }
+    const init: RequestInit = {
+      method,
+      headers: {
+        accept: "application/json",
+        authorization: `Bearer ${token}`,
+        ...(options.body === undefined ? {} : { "content-type": "application/json" })
+      },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal
+    };
+    if (options.reportLostResponse) signal.throwIfAborted();
+    let responseStatus: number | undefined;
     try {
-      const response = await this.fetchImpl(url, {
-        method,
-        headers: {
-          accept: "application/json",
-          authorization: `Bearer ${token}`,
-          ...(options.body === undefined ? {} : { "content-type": "application/json" })
-        },
-        body: options.body === undefined ? undefined : JSON.stringify(options.body),
-        signal
-      });
+      const response = await this.fetchImpl(url, init);
+      responseStatus = response.status;
       if (!response.ok) {
         const fallback = `${service} API request failed with status ${response.status}`;
         if (options.hideErrorBody) {
@@ -453,10 +468,39 @@ export class CloudRunClient {
       }
       return data as T;
     } catch (error) {
-      if (signal.aborted && !(error instanceof AdapterExecutionError)) throw aborted(error);
+      if (!(error instanceof AdapterExecutionError)) {
+        if (signal.aborted) throw aborted(error);
+        if (options.reportLostResponse && (responseStatus === undefined || (responseStatus >= 200 && responseStatus < 300))) {
+          const transportCode = lostResponseCode(error);
+          if (transportCode) {
+            throw new UnknownOutcomeError(
+              `${describe} lost its response; the provider may or may not have applied it. Observe the resource before retrying.`,
+              { operation: describe },
+              { transportCode, ...(responseStatus === undefined ? {} : { status: responseStatus }) }
+            );
+          }
+        }
+      }
       throw error;
     }
   }
+}
+
+// Node fetch uses a TypeError with the Undici error as its cause. Restrict this to errors that can
+// occur after dispatch. DNS, connection setup, credential, and input errors keep their own type.
+const possiblyDispatchedCodes = new Set([
+  "UND_ERR_SOCKET",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_RES_CONTENT_LENGTH_MISMATCH",
+  "ECONNRESET",
+  "EPIPE"
+]);
+
+function lostResponseCode(error: unknown): string | undefined {
+  const cause = error instanceof TypeError ? error.cause : error;
+  const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
+  return typeof code === "string" && possiblyDispatchedCodes.has(code) ? code : undefined;
 }
 
 const resourceSegment = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
