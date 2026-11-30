@@ -9,7 +9,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const example = fileURLToPath(new URL(".", import.meta.url));
-const cli = fileURLToPath(new URL("../../packages/cli/dist/index.js", import.meta.url));
+const cli = process.env.CAPSULE_TEST_CLI ?? fileURLToPath(new URL("../../packages/cli/dist/index.js", import.meta.url));
 
 async function listen(t, handler) {
   const server = createServer(handler);
@@ -32,6 +32,9 @@ async function fixture(t, provider, interrupt, launch = ({ file, state, endpoint
   const backend = await listen(t, emulator.handle);
   const accepted = Promise.withResolvers();
   let creates = 0;
+  let observations = 0;
+  let missedObservation = false;
+  let hideNextObservation = false;
 
   // The provider commits normally. On the interrupted run the proxy discards
   // its first successful create response before writing any bytes to the CLI.
@@ -40,6 +43,26 @@ async function fixture(t, provider, interrupt, launch = ({ file, state, endpoint
       incoming.method === "POST" &&
       (incoming.headers["x-amz-target"]?.endsWith(".CreateService") || new URL(incoming.url, backend).pathname.endsWith("/services"));
     if (isCreate) creates++;
+    const url = new URL(incoming.url, backend);
+    const isObservation =
+      (incoming.method === "GET" && url.pathname.includes("/services/")) ||
+      (incoming.method === "POST" && incoming.headers["x-amz-target"]?.endsWith(".DescribeServices"));
+    if (isObservation) {
+      observations++;
+      if (hideNextObservation) {
+        hideNextObservation = false;
+        missedObservation = true;
+        incoming.resume();
+        if (provider === "cloud-run") {
+          outgoing.writeHead(404, { "content-type": "application/json" });
+          outgoing.end(JSON.stringify({ error: { code: 404, message: "Service is not visible yet." } }));
+        } else {
+          outgoing.writeHead(200, { "content-type": "application/x-amz-json-1.1" });
+          outgoing.end(JSON.stringify({ services: [], failures: [{ reason: "MISSING" }] }));
+        }
+        return;
+      }
+    }
     const upstream = request(
       backend,
       {
@@ -61,8 +84,9 @@ async function fixture(t, provider, interrupt, launch = ({ file, state, endpoint
     incoming.pipe(upstream);
   });
   const { args, env } = await launch({ config, directory, file, state: join(directory, "state.sqlite"), endpoint });
-  function run() {
-    const child = spawn(process.execPath, args, { env, cwd: directory, stdio: ["ignore", "pipe", "pipe"] });
+  function run(name) {
+    const command = name === undefined ? args : args.with(args.indexOf("--name") + 1, name);
+    const child = spawn(process.execPath, command, { env, cwd: directory, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (data) => {
@@ -77,7 +101,17 @@ async function fixture(t, provider, interrupt, launch = ({ file, state, endpoint
     });
     return { child, closed };
   }
-  return { run, accepted: accepted.promise, services: emulator.services, creates: () => creates };
+  return {
+    run,
+    accepted: accepted.promise,
+    services: emulator.services,
+    creates: () => creates,
+    observations: () => observations,
+    missedObservation: () => missedObservation,
+    hideOnce: () => {
+      hideNextObservation = true;
+    }
+  };
 }
 
 async function ready(run) {
@@ -133,8 +167,8 @@ for (const provider of ["cloud-run", "ecs"]) {
   });
 }
 
-test("capsule service deploy: a second ECS CLI process recovers the first create", { timeout: 30000 }, async (t) => {
-  const f = await fixture(t, "ecs", true, ({ config, state, endpoint }) => ({
+function ecsCli({ config, state, endpoint }) {
+  return {
     args: [
       cli,
       "service",
@@ -168,7 +202,11 @@ test("capsule service deploy: a second ECS CLI process recovers the first create
       AWS_EC2_METADATA_DISABLED: "true",
       AWS_MAX_ATTEMPTS: "1"
     }
-  }));
+  };
+}
+
+test("capsule service deploy: a second ECS CLI process recovers the first create", { timeout: 30000 }, async (t) => {
+  const f = await fixture(t, "ecs", true, ecsCli);
   await interruptAfterCreate(f);
   const [service] = f.services.values();
   const recovered = await f.run().closed;
@@ -191,9 +229,8 @@ test("capsule service deploy: a second ECS CLI process recovers the first create
   assert.equal(f.creates(), 1);
 });
 
-test("capsule service deploy: a second Cloud Run CLI process recovers the first create", { timeout: 30000 }, async (t) => {
-  let tokenExchanges = 0;
-  const f = await fixture(t, "cloud-run", true, async ({ config, directory, state, endpoint }) => {
+function cloudRunCli(t, onTokenExchange = () => {}) {
+  return async ({ config, directory, state, endpoint }) => {
     const tokenServer = await listen(t, async (req, res) => {
       if (req.method !== "POST" || req.url !== "/token") {
         res.writeHead(404).end();
@@ -205,7 +242,7 @@ test("capsule service deploy: a second Cloud Run CLI process recovers the first 
         res.writeHead(400).end();
         return;
       }
-      tokenExchanges++;
+      onTokenExchange();
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ access_token: "emulator-token", token_type: "Bearer", expires_in: 3600 }));
     });
@@ -254,7 +291,19 @@ test("capsule service deploy: a second Cloud Run CLI process recovers the first 
         HOME: directory
       }
     };
-  });
+  };
+}
+
+test("capsule service deploy: a second Cloud Run CLI process recovers the first create", { timeout: 30000 }, async (t) => {
+  let tokenExchanges = 0;
+  const f = await fixture(
+    t,
+    "cloud-run",
+    true,
+    cloudRunCli(t, () => {
+      tokenExchanges++;
+    })
+  );
   await interruptAfterCreate(f);
   const [service] = f.services.values();
   const recovered = await f.run().closed;
@@ -268,3 +317,34 @@ test("capsule service deploy: a second Cloud Run CLI process recovers the first 
   assert.equal(tokenExchanges, 2);
   assert.doesNotMatch(recovered.stdout + recovered.stderr, /capsule-fixture-subject|emulator-token/);
 });
+
+for (const provider of ["cloud-run", "ecs"]) {
+  test(`capsule service deploy: ${provider} rejects changed intent and recovers a late-visible create`, { timeout: 30000 }, async (t) => {
+    const f = await fixture(t, provider, true, provider === "cloud-run" ? cloudRunCli(t) : ecsCli);
+    await interruptAfterCreate(f);
+    const [service] = f.services.values();
+    const id = provider === "ecs" ? service.serviceArn : service.name;
+    const revision = provider === "ecs" ? service.taskDefinition : service.latestReadyRevision;
+
+    assert.equal(f.observations(), 0);
+    f.hideOnce();
+    const changed = await f.run("different-api").closed;
+    assert.equal(changed.code, 1, changed.stderr);
+    assert.equal(changed.stdout, "");
+    const error = JSON.parse(changed.stderr.trimEnd().split("\n").at(-1));
+    assert.match(error.message, /Deployment key is already bound to another specification or provider target/);
+    assert.equal(f.observations(), 0);
+    assert.equal(f.creates(), 1);
+
+    const recovered = await f.run().closed;
+    assert.equal(recovered.code, 0, recovered.stderr);
+    const deployment = JSON.parse(recovered.stdout);
+    assert.equal(deployment.status, "ready");
+    assert.equal(deployment.id, id);
+    assert.equal(deployment.metadata.revision, revision);
+    assert.equal(f.missedObservation(), true);
+    assert.equal(f.observations(), 2);
+    assert.equal(f.services.size, 1);
+    assert.equal(f.creates(), 1);
+  });
+}
