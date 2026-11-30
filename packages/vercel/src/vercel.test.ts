@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -98,7 +99,7 @@ describe("vercel adapter", () => {
     expect(status.receipt?.metadata).toMatchObject({
       providerApiVersion: "v13",
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1"
+      adapterVersion: manifest.version
     });
     expect(calls[0]).toMatchObject({ url: "https://api.vercel.com/v13/deployments/dpl_123?teamId=team_1", init: { method: "GET" } });
   });

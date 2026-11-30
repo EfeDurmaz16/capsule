@@ -16,6 +16,7 @@ capsule <command> [<action>] [options] [-- <command>...]
 | `sandbox`                                                     | Create a sandbox, run one command in it, then destroy it                            |
 | `gc`                                                          | Find what crashed or ended runs left behind, and remove it (asks first)             |
 | `capabilities`                                                | Show what an adapter supports                                                       |
+| `emulate list`, `emulate run`                                 | Discover and run offline provider scenarios                                         |
 | `doctor`                                                      | Check this machine: Node, Docker, and provider credentials                          |
 | `policy explain`                                              | Explain a policy decision without calling a provider                                |
 | `receipt verify`, `receipt inspect`                           | Verify or inspect stored receipts                                                   |
@@ -100,6 +101,22 @@ A failure prints nothing on stdout and one single-line JSON document on stderr:
 | `retryable`          | Present and `true` only when running the same command again is safe                                                                 |
 | `userActionRequired` | Present and `true` when a person must confirm                                                                                       |
 
+## Emulation
+
+`capsule emulate list [--provider <name>] [--json]` lists the offline scenarios and their Capsule capability paths for each evidence mode. It works independently of project config and provider initialization.
+
+`capsule emulate run --provider <name> [--mode <mode>] [--json]` defaults to `model` and returns a JSON result with the exercised operations, assertions, and cleanup outcome. Both modes use fixed inputs without project config or cloud credentials.
+
+| Evidence mode   | What it proves                                                          |
+| --------------- | ----------------------------------------------------------------------- |
+| `model`         | Capsule operations were exercised against an in-process model           |
+| `provider-http` | The actual Capsule adapter exercised a local provider HTTP API emulator |
+| `runtime`       | A workload ran in a local runtime                                       |
+
+All 15 providers have a `model` and a `provider-http` scenario. A provider HTTP scenario starts a fixture server on an ephemeral loopback port and runs the provider adapter with a clean working directory, home, and synthetic credentials. The Docker scenario uses the installed Docker CLI to call the fixture Engine API. It needs the Docker CLI on `PATH`.
+
+Provider HTTP output includes observed request methods and paths, plus the Capsule receipts for those operations. The receipts record `supportLevel: "emulated"` and `metadata.providerEvidence: "provider-http"`. They attest to the selected adapter operations against the local provider API fixture. The catalog lists each tested operation. `runtime` currently exits with `unsupported_capability`. To check the full catalog from an installed tarball consumer, use [packed provider conformance](release-rollback.md#packed-provider-conformance).
+
 ## Exit codes
 
 | Code           | Meaning                                               | Reasons                                                                                                                                                                                                                                  |
@@ -127,14 +144,55 @@ Color marks only the `Error:` prefix; the text says the same thing without it. P
 
 ## Environment and configuration
 
-| Source                                                   | Effect                                                                                                                                                        |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Flags                                                    | Win over everything below                                                                                                                                     |
-| `capsule.config.json` in the working directory           | Default `adapter`, `policyFile`, and `receipts.path`. An invalid file fails every command except `doctor` (reason `invalid_config`, exit 2), which reports it |
-| Provider variables (`E2B_API_KEY`, `FLY_API_TOKEN`, ...) | Read by the adapters; `capsule doctor` shows which are set, never their values                                                                                |
-| `CI`, `NO_COLOR`, `FORCE_COLOR`, `TERM`                  | Interaction and color, above                                                                                                                                  |
+| Source                                                   | Effect                                                                                                                                                  |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Flags                                                    | Win over everything below                                                                                                                               |
+| `capsule.config.json` in the working directory           | Default `adapter`, `policyFile`, and `receipts.path`. An invalid file fails commands that use it (reason `invalid_config`, exit 2). `doctor` reports it |
+| Provider variables (`E2B_API_KEY`, `FLY_API_TOKEN`, ...) | Read by the adapters; `capsule doctor` shows which are set, never their values                                                                          |
+| `CI`, `NO_COLOR`, `FORCE_COLOR`, `TERM`                  | Interaction and color, above                                                                                                                            |
 
 With no adapter from a flag or the config, Capsule uses `docker`. An unknown adapter name fails with exit 2 and lists the valid names.
+
+## Deploy a service from JSON
+
+Cloud Run and Azure Container Apps publish a JSON Schema for their supported service deploy file. Use either `cloud-run` or `gcp.cloud-run` to discover the Cloud Run schema and deploy the same file. Schema discovery needs only the adapter name and works without provider credentials. Save the schema for editor completion or for a tool that produces configuration.
+
+```sh
+capsule service schema --adapter cloud-run --json > cloud-run.schema.json
+capsule service schema --adapter azure-container-apps --json > azure.schema.json
+```
+
+For Cloud Run, save this as `cloud-run.json`. Use an image that the project can pull. The port is the HTTP port inside the container. When using `secretEnv`, the Cloud Run service identity needs access to the referenced Secret Manager versions. A variable name can appear in either `env` or `secretEnv`.
+
+```json
+{
+  "name": "api",
+  "image": "docker.io/library/nginx:1.28",
+  "port": 80
+}
+```
+
+```sh
+capsule service deploy --config-file cloud-run.json --adapter cloud-run --project-id "$GOOGLE_CLOUD_PROJECT" --location us-central1 --json
+```
+
+For Azure, save this as `azure.json`. `internal` limits ingress to the Container Apps environment. `external` allows access beyond the environment subject to its networking. When ingress is present, set visibility explicitly. The transport defaults to `http`.
+
+```json
+{
+  "name": "api",
+  "image": "docker.io/library/nginx:1.28",
+  "ingress": { "port": 80, "visibility": "internal" }
+}
+```
+
+```sh
+capsule service deploy --config-file azure.json --adapter azure-container-apps --json
+```
+
+Set your normal provider credentials and target before deploying. See the [Cloud Run](real-provider-quickstarts.md#cloud-run) and [Azure](real-provider-quickstarts.md#azure-container-apps) quickstarts. A deploy may create billable resources. The CLI validates the selected file before any provider request. Use either a deployment file or the workload flags `--name`, `--image`, `--port`, and `--secret-env`. Select the adapter explicitly. Its target flags and the shared policy and receipt flags can accompany a file.
+
+SDK consumers can import `CloudRunServiceDeployConfig`, `cloudRunServiceDeployConfigSchema`, and `parseCloudRunServiceDeployConfig` from `@capsule-sdk/cloud-run`. The Azure equivalents are `AzureServiceDeployConfig`, `azureServiceDeployConfigSchema`, and `parseAzureServiceDeployConfig` from `@capsule-sdk/azure`. Both parsers return a spec for `capsule.service.deploy`. The file profiles cover only the input fields in the two schemas. Use the existing SDK operation spec for additional supported options.
 
 ## gc
 
@@ -154,6 +212,17 @@ On an adapter that can list what it labelled (Docker today), `run`, `job run` an
 `gc --dry-run` only reports. Without it, `gc` prints the report to stderr and asks; without a terminal it needs `--yes` (exit 2, `action_required`). The answer covers the resources shown: each removal gets its own grant, made then, valid for 60 seconds, scoped to `sandbox.destroy` alone and that one resource. A grant that allows anything else (a create, `edge.version`, `service.update`) is refused, so the grant that made or changed something never removes it. Every removal writes a `sandbox.destroy` receipt with `metadata.gc` (the owner verdict) and `metadata.reason` (`--reason`), and counts as `removed` only when a second listing no longer shows it; otherwise it is `unconfirmed`. Job containers are reported and `skipped`. Without `--dry-run`, `gc` then deletes every lease on this machine for this adapter whose job ended or whose process is gone and that has nothing listed any more: its resources were removed, or it failed or was killed before it created anything. Exit 1 (`cleanup_failed`) when any residual is `denied`, `failed` or `unconfirmed`.
 
 A reused process id reads as `live`, so a resource can be kept that could have gone; it is never the other way round.
+
+## Cloud adapter namespaces
+
+Run `capsule adapter namespaces` to discover qualified AWS and Google Cloud targets. Add `--json` to read each target's CLI availability and SDK package.
+
+```sh
+capsule adapter namespaces --json
+capsule capabilities --adapter gcp.cloud-run --json
+```
+
+`aws.ec2`, `aws.ecs`, `aws.lambda`, and `gcp.cloud-run` are accepted in `--adapter` and in the `adapter` field in `capsule.config.json`. They select the same service adapter as `ec2`, `ecs`, `lambda`, and `cloud-run`. Reports, receipts, and generated project configuration use the existing service adapter names. Discovery lists `gcp.gce` with its SDK package. Use `@capsule-sdk/gce` to run that adapter.
 
 ## doctor
 

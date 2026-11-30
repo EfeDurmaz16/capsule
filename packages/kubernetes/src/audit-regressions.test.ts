@@ -222,7 +222,7 @@ describe("M1 audit regressions: kubernetes", () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
-  it("SVC-08: duplicate or invalid ports fail before the Deployment is created", async () => {
+  it("SVC-08: duplicate, invalid, or mixed-visibility ports fail before the Deployment is created", async () => {
     let deployments = 0;
     const capsule = new Capsule({
       adapter: kubernetes({
@@ -242,6 +242,9 @@ describe("M1 audit regressions: kubernetes", () => {
       /more than once/
     );
     await expect(capsule.service.deploy({ name: "app", image: "i", ports: [{ port: 70000 }] })).rejects.toThrow(/between 1 and 65535/);
+    for (const privatePort of [{ port: 9090 }, { port: 9090, public: false }]) {
+      await expect(capsule.service.deploy({ name: "app", image: "i", ports: [{ port: 8080, public: true }, privatePort] })).rejects.toThrow(/same visibility/);
+    }
     expect(deployments).toBe(0);
   });
 
