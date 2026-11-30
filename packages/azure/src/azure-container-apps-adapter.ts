@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import {
   AdapterExecutionError,
   CleanupFailureError,
@@ -66,7 +67,7 @@ type CleanupAwareError = Error & { cleanup?: AzureJobCleanupMetadata };
 
 const provider = "azure-container-apps";
 const adapter = "azure-container-apps";
-const adapterVersion = "0.1.1";
+const adapterVersion = manifest.version;
 
 export const azureContainerAppsCapabilities: CapabilityMap = {
   job: {

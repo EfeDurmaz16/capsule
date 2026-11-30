@@ -1,4 +1,5 @@
-import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
+import manifest from "../package.json" with { type: "json" };
+import { InvokeCommand, LambdaClient, type LambdaClientConfig } from "@aws-sdk/client-lambda";
 import {
   AdapterExecutionError,
   asProviderError,
@@ -40,12 +41,13 @@ export interface LambdaAdapterOptions {
    */
   invocationType?: "RequestResponse" | "Event" | "DryRun";
   logType?: "None" | "Tail";
+  clientOptions?: Pick<LambdaClientConfig, "endpoint" | "credentials" | "maxAttempts">;
   client?: LambdaClientLike;
 }
 
 const provider = "lambda";
 const adapter = "lambda";
-const adapterVersion = "0.1.1";
+const adapterVersion = manifest.version;
 const providerApiVersion = "2015-03-31";
 
 export const lambdaCapabilities: CapabilityMap = {
@@ -163,7 +165,7 @@ function lambdaReceiptMetadata(options: LambdaAdapterOptions, metadata: Record<s
 }
 
 function defaultClient(options: LambdaAdapterOptions): LambdaClientLike {
-  return new LambdaClient({ region: options.region });
+  return new LambdaClient({ ...options.clientOptions, region: options.region });
 }
 
 // Exported for its unit test; the package's public API is src/index.ts.

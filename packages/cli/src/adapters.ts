@@ -5,7 +5,7 @@
 // time and memory. Each factory below is imported only when a command actually selects that adapter.
 // Loading a module has no side effects beyond module evaluation: no client, credential lookup or
 // network call happens until the returned factory is invoked by createCapsule.
-import type { CapsuleAdapter } from "@capsule-sdk/core";
+import type { CapsuleAdapter, DeployServiceSpec } from "@capsule-sdk/core";
 
 export const providerAdapterNames = [
   "azure-container-apps",
@@ -28,6 +28,35 @@ export type ProviderAdapterName = (typeof providerAdapterNames)[number];
 
 export function isProviderAdapterName(value: string): value is ProviderAdapterName {
   return (providerAdapterNames as readonly string[]).includes(value);
+}
+
+interface ServiceDeployProfile {
+  schema: object;
+  parse: (value: unknown) => DeployServiceSpec;
+}
+
+const serviceDeployProfiles = {
+  "cloud-run": {
+    targetOptions: ["project-id", "location"],
+    async load(): Promise<ServiceDeployProfile> {
+      const { cloudRunServiceDeployConfigSchema, parseCloudRunServiceDeployConfig } = await import("@capsule-sdk/cloud-run");
+      return { schema: cloudRunServiceDeployConfigSchema, parse: parseCloudRunServiceDeployConfig };
+    }
+  },
+  "azure-container-apps": {
+    targetOptions: ["subscription-id", "resource-group", "location", "environment-id"],
+    async load(): Promise<ServiceDeployProfile> {
+      const { azureServiceDeployConfigSchema, parseAzureServiceDeployConfig } = await import("@capsule-sdk/azure");
+      return { schema: azureServiceDeployConfigSchema, parse: parseAzureServiceDeployConfig };
+    }
+  }
+};
+
+export const serviceDeployProfileAdapters = Object.keys(serviceDeployProfiles);
+
+export function serviceDeployProfile(adapter: unknown) {
+  if (typeof adapter !== "string" || !Object.hasOwn(serviceDeployProfiles, adapter)) return undefined;
+  return serviceDeployProfiles[adapter as keyof typeof serviceDeployProfiles];
 }
 
 // The CLI-relevant subset of parsed flags that adapter factories read.
@@ -78,7 +107,7 @@ export async function loadProviderAdapter(name: ProviderAdapterName, options: Pr
     }
     case "cloud-run": {
       const { cloudRun } = await import("@capsule-sdk/cloud-run");
-      return cloudRun({ projectId: options.projectId, location: options.location });
+      return cloudRun({ projectId: options.projectId, location: options.location, accessToken: process.env.GOOGLE_OAUTH_ACCESS_TOKEN });
     }
     case "cloudflare": {
       const { cloudflare } = await import("@capsule-sdk/cloudflare");

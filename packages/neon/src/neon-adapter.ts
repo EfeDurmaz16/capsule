@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import {
   type AdapterContext,
   AdapterExecutionError,
@@ -94,7 +95,7 @@ interface NeonConnectionUriResponse {
 
 const provider = "neon";
 const adapter = "neon";
-const adapterVersion = "0.1.1";
+const adapterVersion = manifest.version;
 const providerApiVersion = "v2";
 
 export const neonCapabilities: CapabilityMap = {

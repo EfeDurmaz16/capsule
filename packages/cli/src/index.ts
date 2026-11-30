@@ -76,9 +76,17 @@ import {
   type PreviewResourceKind,
   type PreviewResourceRecord
 } from "@capsule-sdk/preview";
+import type { CloudRunServiceProviderOptions } from "@capsule-sdk/cloud-run";
 import { presetCatalog, type PresetCatalogEntry } from "@capsule-sdk/presets";
 import { jsonlReceiptStore } from "@capsule-sdk/store-jsonl";
-import { dockerAvailableLazy, isProviderAdapterName, loadProviderAdapter, providerAdapterNames } from "./adapters.js";
+import {
+  dockerAvailableLazy,
+  isProviderAdapterName,
+  loadProviderAdapter,
+  providerAdapterNames,
+  serviceDeployProfile,
+  serviceDeployProfileAdapters
+} from "./adapters.js";
 import { commandSpecs, globalOptionSpecs, helpText, optionSpecs, parseCommandLine } from "./commands.js";
 import {
   CliError,
@@ -93,6 +101,23 @@ import {
   type ModeFlags,
   type Modes
 } from "./contract.js";
+import { emulationCatalog, emulationModes, isEmulationProvider } from "./emulate-catalog.js";
+
+function cloudRunSecretEnvironment(values: string[] | undefined): CloudRunServiceProviderOptions | undefined {
+  if (!values?.length) return undefined;
+  const references = new Map<string, { secret: string; version: string }>();
+  for (const value of values) {
+    const assignment = value.indexOf("=");
+    const separator = value.lastIndexOf(":");
+    if (assignment <= 0 || separator <= assignment + 1 || separator === value.length - 1) {
+      throw usageError("--secret-env expects NAME=SECRET:VERSION, with a Secret Manager identifier and version.", "invalid_arguments");
+    }
+    const name = value.slice(0, assignment);
+    if (references.has(name)) throw usageError("--secret-env cannot repeat an environment name.", "invalid_arguments");
+    references.set(name, { secret: value.slice(assignment + 1, separator), version: value.slice(separator + 1) });
+  }
+  return { secretEnv: Object.fromEntries(references) };
+}
 
 interface ParsedArgs {
   command?: string;
@@ -124,8 +149,10 @@ interface ParsedArgs {
   workersDevSubdomain?: string;
   zoneId?: string;
   routes?: string[];
+  secretEnv?: string[];
   projectId?: string;
   location?: string;
+  mode?: string;
   projectName?: string;
   target?: string;
   namespace?: string;
@@ -560,8 +587,8 @@ const credentialRequirements: CredentialRequirement[] = [
   { provider: "vercel", requiredAll: ["VERCEL_TOKEN"], notes: ["VERCEL_TEAM_ID or slug-style scoping is optional."] },
   {
     provider: "cloud-run",
-    requiredAny: ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_APPLICATION_CREDENTIALS_JSON", "GOOGLE_OAUTH_ACCESS_TOKEN"],
-    notes: ["Cloud Run uses Google ADC; an already-authenticated gcloud environment can also satisfy credentials at runtime."]
+    requiredAny: ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_OAUTH_ACCESS_TOKEN"],
+    notes: ["Cloud Run can also use Application Default Credentials from gcloud auth application-default login or an attached service account."]
   },
   {
     provider: "kubernetes",
@@ -1930,6 +1957,8 @@ function isShellCompletionTarget(value: string | undefined): value is ShellCompl
 export function createShellCompletionScript(shell: ShellCompletionTarget): string {
   const commands = completionWordList(completionCommands);
   const providers = completionWordList(completionProviders);
+  const emulateProviders = completionWordList(emulationCatalog().providers.map(({ provider }) => provider));
+  const modes = completionWordList(Object.keys(emulationModes));
   const recipes = completionWordList(completionRecipes);
   const shells = completionWordList(completionShells);
   const flags = completionWordList(completionOptions);
@@ -1937,7 +1966,7 @@ export function createShellCompletionScript(shell: ShellCompletionTarget): strin
   if (shell === "bash") {
     return `# capsule bash completion
 _capsule_completions() {
-  local cur prev commands providers recipes shells flags
+  local cur prev commands providers recipes shells flags word
   COMPREPLY=()
   cur="\${COMP_WORDS[COMP_CWORD]}"
   prev="\${COMP_WORDS[COMP_CWORD-1]}"
@@ -1946,6 +1975,17 @@ _capsule_completions() {
   recipes="${recipes}"
   shells="${shells}"
   flags="${flags}"
+
+  for word in "\${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
+    [[ "$word" == -* ]] && continue
+    if [[ "$word" == emulate ]]; then
+      case "$prev" in
+        --provider) COMPREPLY=( $(compgen -W "${emulateProviders}" -- "$cur") ); return ;;
+        --mode) COMPREPLY=( $(compgen -W "${modes}" -- "$cur") ); return ;;
+      esac
+    fi
+    break
+  done
 
   case "$prev" in
     --adapter|--provider|--left|--right)
@@ -1975,9 +2015,18 @@ complete -F _capsule_completions capsule`;
     return `#compdef capsule
 
 _capsule() {
-  local -a commands providers recipes shells flags
+  local -a commands providers recipes shells flags modes
+  local word
   commands=(${commands})
   providers=(${providers})
+  for word in "\${words[@]:1}"; do
+    [[ "$word" == -* ]] && continue
+    if [[ "$word" == emulate ]]; then
+      providers=(${emulateProviders})
+      modes=(${modes})
+    fi
+    break
+  done
   recipes=(${recipes})
   shells=(${shells})
   flags=(${completionOptions.map((option) => `'${option}'`).join(" ")})
@@ -1993,6 +2042,7 @@ _capsule() {
     arg)
       case \${words[CURRENT-1]} in
         --adapter|--provider|--left|--right) _describe 'provider' providers ;;
+        --mode) _describe 'mode' modes ;;
         --recipe) _describe 'recipe' recipes ;;
         completion) _describe 'shell' shells ;;
         *) _describe 'option' flags ;;
@@ -2008,13 +2058,15 @@ _capsule "$@"`;
     "complete -c capsule -f",
     ...completionCommands.map((command) => `complete -c capsule -n "__fish_use_subcommand" -a "${command}"`),
     `complete -c capsule -l adapter -xa "${providers}"`,
-    `complete -c capsule -l provider -xa "${providers}"`,
+    `complete -c capsule -n "not __fish_seen_subcommand_from emulate" -l provider -xa "${providers}"`,
+    `complete -c capsule -n "__fish_seen_subcommand_from emulate" -l provider -xa "${emulateProviders}"`,
+    `complete -c capsule -n "__fish_seen_subcommand_from emulate; and __fish_seen_subcommand_from run" -l mode -xa "${modes}"`,
     `complete -c capsule -l left -xa "${providers}"`,
     `complete -c capsule -l right -xa "${providers}"`,
     `complete -c capsule -l recipe -xa "${recipes}"`,
     `complete -c capsule -n "__fish_seen_subcommand_from completion" -a "${shells}"`,
     ...completionOptions
-      .filter((option) => !["--adapter", "--provider", "--left", "--right", "--recipe"].includes(option))
+      .filter((option) => !["--adapter", "--provider", "--left", "--right", "--recipe", "--mode"].includes(option))
       .map((option) => `complete -c capsule -l ${fishLongOption(option)}`)
   ].join("\n");
 }
@@ -2883,6 +2935,70 @@ function requireCapability(capsule: Capsule, adapter: string | undefined, path: 
   }
 }
 
+async function requireServiceDeployProfile(adapter: string | undefined) {
+  const profile = serviceDeployProfile(adapter);
+  if (profile) return profile.load();
+  throw usageError(`Select a deploy configuration adapter with --adapter. Supported adapters: ${serviceDeployProfileAdapters.join(", ")}.`);
+}
+
+async function readServiceDeployConfig(path: string, adapter: string | undefined): Promise<DeployServiceSpec> {
+  const profile = await requireServiceDeployProfile(adapter);
+  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
+    throw invalidConfig(`Could not read the service deployment config (${error.code ?? "read failed"}).`);
+  });
+  let config: unknown;
+  try {
+    config = JSON.parse(text);
+  } catch {
+    throw invalidConfig("Service deployment config is not valid JSON.");
+  }
+  try {
+    return profile.parse(config);
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    throw invalidConfig(error.message);
+  }
+}
+
+async function runEmulateCommand(parsed: ParsedArgs): Promise<void> {
+  const provider = parsed.provider;
+  if (provider !== undefined && !isEmulationProvider(provider)) {
+    throw usageError(`Unknown emulation provider "${provider}".`, "invalid_arguments", { next: ["capsule", "emulate", "list"] });
+  }
+
+  if (parsed.rest[0] === "list") {
+    const report = emulationCatalog(provider);
+    const rows = report.providers.map((entry) => [
+      entry.provider,
+      entry.operations.join(", "),
+      entry.providerHttpOperations.join(", "),
+      entry.evidence.runtime
+    ]);
+    printReport(parsed, report, formatTable(["Provider", "Model operations", "Provider HTTP operations", "Runtime"], rows));
+    return;
+  }
+
+  if (provider === undefined) {
+    throw usageError("Missing --provider.", "missing_value", { next: ["capsule", "emulate", "list"] });
+  }
+  const mode = parsed.mode ?? "model";
+  if (!Object.hasOwn(emulationModes, mode)) {
+    throw usageError(`Unknown emulation mode "${mode}". Use model, provider-http, or runtime.`);
+  }
+  if (mode === "runtime") {
+    throw new CliError("unsupported_capability", `${provider} has no ${mode} scenario.`, {
+      next: ["capsule", "emulate", "list", "--provider", provider]
+    });
+  }
+  if (mode === "provider-http") {
+    const { runIsolatedProviderHttp } = await import("./emulate-http.js");
+    printJson(await runIsolatedProviderHttp(provider));
+    return;
+  }
+  const { runModelScenario } = await import("./emulate-model.js");
+  printJson(await runModelScenario(provider));
+}
+
 export function cliVersion(): string {
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
   return pkg.version;
@@ -2903,6 +3019,14 @@ export async function main(argv: string[]): Promise<void> {
       throw usageError(`Unknown command "${topic}".`, "unknown_command", { hint: "Run capsule --help for commands." });
     }
     console.log(helpText(topic === "help" ? undefined : topic));
+    return;
+  }
+  if (line.command === "service" && line.rest[0] === "schema") {
+    printJson((await requireServiceDeployProfile(line.adapter)).schema);
+    return;
+  }
+  if (line.command === "emulate") {
+    await runEmulateCommand(line);
     return;
   }
   // Only a doctor run reports a broken capsule.config.json instead of failing on it.
@@ -3195,6 +3319,17 @@ export async function main(argv: string[]): Promise<void> {
       if (parsed.adapter !== "cloud-run" && parsed.adapter !== "kubernetes" && parsed.adapter !== "ecs" && parsed.adapter !== "azure-container-apps") {
         throw usageError("service requires --adapter cloud-run, kubernetes, ecs, or azure-container-apps.", "missing_value");
       }
+      if (parsed.configFile !== undefined) {
+        const spec = await readServiceDeployConfig(parsed.configFile, parsed.adapter);
+        const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
+        requireCapability(capsule, parsed.adapter, "service.deploy");
+        printJson(await capsule.service.deploy(spec));
+        return;
+      }
+      if (parsed.secretEnv && (action !== "deploy" || parsed.adapter !== "cloud-run")) {
+        throw usageError("--secret-env requires service deploy --adapter cloud-run.", "invalid_arguments");
+      }
+      const providerOptions = cloudRunSecretEnvironment(parsed.secretEnv);
       const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
       if (action === "status") {
         const id = parsed.id ?? parsed.name ?? parsed.rest[1];
@@ -3225,7 +3360,8 @@ export async function main(argv: string[]): Promise<void> {
       const deployment = await capsule.service.deploy({
         name: parsed.name,
         image: parsed.image,
-        ports: parsed.port ? [{ port: parsed.port, protocol: "http" }] : undefined
+        ports: parsed.port ? [{ port: parsed.port, protocol: "http" }] : undefined,
+        providerOptions
       });
       printJson(deployment);
       return;

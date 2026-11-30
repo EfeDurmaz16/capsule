@@ -1,6 +1,7 @@
 // One table drives parsing, help and shell completion. Every command lists the options it reads; any
 // other option, an unknown command or action, or an extra argument is a usage error before any work.
 import { parseArgs } from "node:util";
+import { serviceDeployProfile, serviceDeployProfileAdapters } from "./adapters.js";
 import { usageError } from "./contract.js";
 
 type Kind = "string" | "array" | "boolean" | "number";
@@ -37,7 +38,7 @@ capability s <path> Capability path, for example job.run
 cleanup-file s <file> Preview cleanup plan file
 cluster s <name> ECS cluster
 compatibility-date s <date> Cloudflare Workers compatibility date
-config-file s <file> Preview config file
+config-file s <file> Operation configuration JSON file
 container-name s <name> ECS container name
 context s <name> Kubernetes context
 database s <name> Neon database name
@@ -56,6 +57,7 @@ instance-type s <type> EC2 instance type
 kubeconfig s <file> Kubernetes kubeconfig path
 left=leftAdapter s <name> First provider to compare
 location s <region> Cloud Run or Azure location
+mode s <mode> Emulation evidence mode (model, provider-http, or runtime)
 name s <name> Resource name
 namespace s <name> Kubernetes namespace
 out-dir s <dir> Directory to write files into
@@ -76,6 +78,7 @@ resource-group s <name> Azure resource group
 right=rightAdapter s <name> Second provider to compare
 role s <name> Neon role name
 route=routes a <route> Edge route (repeatable)
+secret-env a <name=secret:version> Cloud Run Secret Manager environment reference (repeatable)
 security-group=securityGroups a <id> AWS security group (repeatable)
 spec-file s <file> Policy input JSON
 since s <time> Export from this ISO 8601 date or time (inclusive)
@@ -111,6 +114,7 @@ const executionOptions = [...providerOptions, "policy-file", "receipt-file"];
 interface ActionSpec {
   summary: string;
   args?: string[];
+  options?: string[];
 }
 
 export interface CommandSpec {
@@ -150,6 +154,16 @@ export const commandSpecs: Record<string, CommandSpec> = {
     usage: ["capabilities [--adapter <name>] [--explain]"],
     options: [...providerOptions, "explain"],
     examples: ["capabilities --adapter e2b", "capabilities --adapter kubernetes --namespace default --json"]
+  },
+  emulate: {
+    summary: "List and run offline provider scenarios",
+    usage: ["emulate list [--provider <name>]", "emulate run --provider <name> [--mode <mode>]"],
+    options: ["provider", "mode"],
+    actions: {
+      list: { summary: "List scenarios and available evidence modes", options: ["provider"] },
+      run: { summary: "Run one scenario in the selected mode (default: model)" }
+    },
+    examples: ["emulate list --json", "emulate run --provider vercel --mode model"]
   },
   doctor: {
     summary: "Check this machine: Node, Docker, and provider credentials",
@@ -195,12 +209,15 @@ export const commandSpecs: Record<string, CommandSpec> = {
     summary: "Deploy, inspect, or delete a provider service",
     usage: [
       "service [deploy] --name <name> --image <image> [--port <port>] [options]",
+      "service deploy --config-file <file> --adapter <name> [options]",
+      "service schema --adapter <name> [--json]",
       "service status --id <id> [options]",
       "service delete --id <id> --yes [options]"
     ],
-    options: [...executionOptions, "name", "id", "port", "force", "reason", "yes"],
+    options: [...executionOptions, "name", "id", "port", "secret-env", "config-file", "force", "reason", "yes"],
     actions: {
       deploy: { summary: "Deploy a service (default)" },
+      schema: { summary: "Print a service deploy configuration JSON Schema", options: ["adapter"] },
       status: { summary: "Show a service's status", args: ["id"] },
       delete: { summary: "Delete a service (asks first)", args: ["id"] }
     },
@@ -486,6 +503,23 @@ export function parseCommandLine(argv: string[]): ParsedLine {
     throw usageError(`Unexpected argument "${extra}" for capsule ${path.join(" ")}.${where}`, "invalid_arguments", { hint: helpHint(path) });
   }
   const action = path[1];
+  const actionOptions = action === undefined ? undefined : command.actions?.[action]?.options;
+  const notHereForAction = actionOptions && seen.find((name) => !actionOptions.includes(name) && !globalOptionSpecs[name]);
+  if (notHereForAction) {
+    throw usageError(`capsule ${path.join(" ")} does not take --${notHereForAction}.`, "unknown_option", { hint: helpHint(path) });
+  }
+  if (parsed.command === "service" && target.configFile !== undefined) {
+    if (action !== "deploy") throw usageError("--config-file requires service deploy.");
+    const profile = serviceDeployProfile(target.adapter);
+    if (!profile) {
+      throw usageError(`Select a deploy configuration adapter with --adapter. Supported adapters: ${serviceDeployProfileAdapters.join(", ")}.`);
+    }
+    const workload = seen.find((name) => ["name", "image", "port", "secret-env"].includes(name));
+    if (workload) throw usageError(`--config-file cannot be combined with --${workload}.`);
+    const allowed = ["adapter", "config-file", "policy-file", "receipt-file", ...profile.targetOptions];
+    const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
+    if (unsupported) throw usageError(`--${unsupported} is not used by ${String(target.adapter)} with --config-file.`);
+  }
   const takesCommand = command.passthrough && (action === undefined || action === "run");
   if (parsed.passthrough.length > 0 && !takesCommand) {
     throw usageError(`capsule ${path.join(" ")} does not take a command after --.`, "invalid_arguments", { hint: helpHint(path) });

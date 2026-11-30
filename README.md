@@ -12,33 +12,9 @@
 
 One TypeScript layer for running code across cloud runtimes: sandboxes, jobs, services, edge deploys, database branches, preview environments, and machines.
 
-A `Capsule` is a small facade you construct around one provider adapter. Every governed call through it is capability-checked and policy-checked, and with `receipts: true` each governed action that returns a result records a receipt:
+**[Run your first Docker sandbox](packages/core/README.md)** in a blank project using local npm tarballs. The example starts a container, runs `echo`, prints its output, and removes the container in a `finally` block.
 
-```ts
-import { Capsule } from "@capsule-sdk/core";
-import { docker } from "@capsule-sdk/docker";
-
-const capsule = new Capsule({
-  adapter: docker(),
-  policy: {
-    network: { mode: "none" },
-    limits: { timeoutMs: 60_000 }
-  },
-  receipts: true
-});
-
-const box = await capsule.sandbox.create({ image: "node:22" });
-
-await box.writeFile("/workspace/index.js", "console.log('hello from capsule')");
-const result = await box.exec({ command: ["node", "/workspace/index.js"] });
-
-console.log(result.stdout);
-console.log(result.receipt);
-
-await box.destroy();
-```
-
-Swap `docker()` for `e2b()`, `daytona()`, `modal()`, or any other adapter and the sandbox code above stays the same. Adapters exist for Docker, E2B, Daytona, Modal, Cloud Run, Cloudflare Workers, Vercel, Kubernetes, AWS Lambda, ECS/Fargate, EC2, Fly Machines, Azure Container Apps, and Neon.
+**[Try the CLI from a blank project](packages/cli/README.md)** to exercise the E2B SDK against a local provider API emulator and inspect its JSON output. No cloud account is required.
 
 Capsule does not pretend these providers are the same. Adapters declare a support level for every operation (`native`, `emulated`, `experimental`, `unsupported`), and anything a provider cannot do fails loudly with a typed error instead of being faked.
 
@@ -89,7 +65,7 @@ flowchart LR
 
 ## Status
 
-Capsule is pre-1.0 and **not published to npm yet**. The `@capsule-sdk/*` package names in this README are the reserved names for the first release; today you run Capsule from this repository. You need Node 22 or later and pnpm 10 (`@capsule-sdk/store-sqlite` needs Node 24, and building the bridge worker executable needs Node 26):
+Capsule is pre-1.0 and **not published to npm yet**. The `@capsule-sdk/*` package names in this README are the package names configured for the first release; today you run Capsule from this repository. You need Node 22 or later and pnpm 10 (`@capsule-sdk/store-sqlite` needs Node 24, and building the bridge worker executable needs Node 26):
 
 ```bash
 git clone https://github.com/EfeDurmaz16/capsule.git
@@ -291,6 +267,9 @@ Core ships `nodeSandboxPreset`, `nodeJobPreset`, `ciJobPreset`, `dockerLocalAgen
 capsule init --adapter docker --out-dir .
 capsule doctor
 capsule capabilities --adapter neon
+capsule emulate list
+capsule emulate run --provider neon --mode model
+capsule emulate run --provider neon --mode provider-http
 capsule examples run capability-check
 capsule policy explain --adapter docker --capability job.run --policy-file policy.json --spec-file job-spec.json
 capsule receipt verify --receipt-file .capsule/receipts.jsonl
@@ -303,9 +282,13 @@ capsule preview create --config-file preview.json --cleanup-file .capsule/previe
 
 `capsule doctor` checks this machine: Node support, Docker availability, `capsule.config.json`, and provider credential env vars without printing secret values. It exits 0 when the selected adapter is ready; `--provider` (or `--adapter`) filters the credential diagnostics to one provider. `capsule receipt inspect` pretty-prints stored receipts (optionally one `--id`) without validating them. `capsule preset list` and `capsule preset explain <id>` browse the preset catalog. `capsule preview plan` compiles a config into a side-effect-free dry-run report. Report commands take `--json` for automation. `capsule run` keeps the program's stdout and stderr apart and exits with its code; the receipt goes to stderr as one line, or to `--receipt-file`. Parsing is strict: an unknown command or option exits 2 instead of falling back. Run `capsule --help` for the full command list. Exit codes, JSON shapes, and streams are documented in [`docs/cli.md`](docs/cli.md).
 
+`capsule emulate` exercises selected Capsule operations with fixed local inputs. The `model` mode uses in-process test adapters. The `provider-http` mode drives the real adapters over loopback and reports receipts marked as emulated.
+
 Until the npm release, `capsule` here means `node packages/cli/dist/index.js` run from the repository root after `pnpm build`; `examples` reads the workspace from the working directory. `capsule init` scaffolds a `capsule.config.json`. Commands read it from the working directory and apply its `adapter`, `receipts.path`, and `policyFile` when the matching flag is not passed; explicit flags always override the config file. The scaffolded policy sets `secrets.allowed` to `[]`, which denies every environment key by default until you add keys to it.
 
 The selected policy (`--policy-file`, or `policyFile` from the config) is enforced on every execution command, including each preview child, not only by `capsule policy explain`. A policy file that is missing or malformed fails before any provider is created. An unknown adapter name from a flag or the config fails and lists the valid names; only an omitted adapter falls back to Docker. The `neon` commands select Neon when no adapter is set and reject a contradictory `--adapter` or config adapter instead of rerouting.
+
+Cloud Run and Azure Container Apps support [schema-driven service deployment](docs/cli.md#deploy-a-service-from-json). Get the provider's JSON Schema with `capsule service schema --adapter <name> --json`, write a deployment file, and pass it to `capsule service deploy --config-file`.
 
 ## Packages
 
