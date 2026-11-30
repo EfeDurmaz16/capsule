@@ -623,6 +623,9 @@ Exports:
 - `dockerCapabilities` (const)
 - `DockerCommandResult` (interface)
 - `DockerOutputBounds` (interface)
+- `DockerSandboxConfig` (interface)
+- `dockerSandboxConfigSchema` (const)
+- `parseDockerSandboxConfig` (function)
 - `runDocker` (function)
 - `RunDockerOptions` (interface)
 

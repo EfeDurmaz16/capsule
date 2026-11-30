@@ -153,6 +153,25 @@ Color marks only the `Error:` prefix; the text says the same thing without it. P
 
 With no adapter from a flag or the config, Capsule uses `docker`. An unknown adapter name fails with exit 2 and lists the valid names.
 
+## Run a Docker sandbox from JSON
+
+Run `capsule sandbox schema --adapter docker --json` to get the schema without Docker or a project config. Save this as `sandbox.json` and use a local Docker Engine. The image needs `sh` to start the sandbox's holding process.
+
+```json
+{
+  "image": "node:22",
+  "command": ["node", "-e", "console.log(process.argv[1])", "--", "hello from the sandbox"]
+}
+```
+
+```sh
+capsule sandbox --adapter docker --config-file sandbox.json --json
+```
+
+The array is passed as the executable and its arguments, including empty arguments. If you need shell interpretation, put the shell in the array explicitly. The CLI creates the sandbox for this invocation, runs the command, and attempts to destroy the sandbox when the command finishes or fails. Check the process exit code or `job.exitCode` in the JSON result to determine the command outcome. Docker uses its normal image pull policy. [Docker create](https://docs.docker.com/reference/cli/docker/container/create/) · [Docker exec](https://docs.docker.com/reference/cli/docker/container/exec/)
+
+Use either a file or `--image` and the command after `--`. Select Docker explicitly for file mode. Shared policy and receipt flags can accompany the file. SDK consumers can import `DockerSandboxConfig`, `dockerSandboxConfigSchema`, and `parseDockerSandboxConfig` from `@capsule-sdk/docker`. Use the returned image with `capsule.sandbox.create` and the command with the sandbox's `exec` method.
+
 ## Deploy a service from JSON
 
 Cloud Run, Azure Container Apps, ECS, and Kubernetes publish a JSON Schema for their supported service deploy file. Use either `cloud-run` or `gcp.cloud-run` to discover the Cloud Run schema and deploy the same file. Schema discovery needs only the adapter name and works without provider credentials. Save the schema for editor completion or for a tool that produces configuration.

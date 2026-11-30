@@ -138,8 +138,10 @@ export const commandSpecs: Record<string, CommandSpec> = {
   },
   sandbox: {
     summary: "Create a sandbox, run one command in it, then destroy it",
-    usage: ["sandbox [options] -- <command>..."],
-    options: executionOptions,
+    usage: ["sandbox [options] -- <command>...", "sandbox --adapter docker --config-file <file> [options]", "sandbox schema --adapter docker [--json]"],
+    options: [...executionOptions, "config-file"],
+    actions: { schema: { summary: "Print the Docker sandbox configuration JSON Schema", options: ["adapter"] } },
+    defaultAction: "run",
     passthrough: true,
     examples: ['sandbox --adapter e2b -- node -e "console.log(1)"']
   },
@@ -532,6 +534,15 @@ export function parseCommandLine(argv: string[]): ParsedLine {
       return typeof value === "string" && !value.trim();
     });
     if (blank) throw usageError(`--${blank} must have a nonempty value with --config-file.`, "missing_value");
+  }
+  if (parsed.command === "sandbox" && (action === "schema" || target.configFile !== undefined)) {
+    if (target.adapter !== "docker") throw usageError("Select --adapter docker for sandbox schema or --config-file.");
+    if (target.configFile !== undefined) {
+      const allowed = ["adapter", "config-file", "policy-file", "receipt-file"];
+      const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
+      if (unsupported) throw usageError(`--config-file cannot be combined with --${unsupported}.`);
+      if (parsed.passthrough.length > 0) throw usageError("--config-file cannot be combined with a command after --.");
+    }
   }
   const takesCommand = command.passthrough && (action === undefined || action === "run");
   if (parsed.passthrough.length > 0 && !takesCommand) {
