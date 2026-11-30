@@ -251,6 +251,28 @@ Capsule generates a Job name if the file omits it. Omitting `command` uses the i
 
 File mode takes the image, name, and command from the file. Shared policy and receipt flags can accompany the file. SDK consumers can import `KubernetesJobConfig`, `kubernetesJobConfigSchema`, and `parseKubernetesJobConfig` from `@capsule-sdk/kubernetes` and pass the parsed config to `capsule.job.run`.
 
+## Invoke an existing Lambda function from JSON
+
+Run `capsule job schema --adapter lambda --json` to print the invocation schema without AWS credentials. Save this example as `invoke.json`.
+
+```json
+{
+  "image": "node:22",
+  "command": ["node", "-e", "console.log('hello from the invocation payload')"]
+}
+```
+
+```sh
+capsule job run --adapter aws.lambda --config-file invoke.json --region us-west-2 \
+  --function-name 'arn:aws:lambda:us-west-2:123456789012:function:my-function:staging' --json
+```
+
+`image` and the optional `command` are fields in the existing Capsule event payload. The function decides how to handle them. The invocation leaves deployed code, environment variables, and runtime image untouched.
+
+Pass the target with `--function-name` as a function name, full ARN, or partial ARN. Append an alias or published version with `:qualifier`. Authentication uses the AWS SDK default credential chain. Use `--region` to select the endpoint, or omit it to use the AWS SDK region configuration. [AWS Lambda Invoke API](https://docs.aws.amazon.com/lambda/latest/api/API_Invoke.html)
+
+File mode takes the workload only from the file. Use `--policy-file` and `--receipt-file` for the shared policy and receipt options. The existing synchronous call returns the function result, including a failed job when AWS reports a function error.
+
 ## Create a Neon branch from JSON
 
 Run `capsule neon schema --json` to print the branch-create schema without a project config or credentials. Save this as `branch.json`.

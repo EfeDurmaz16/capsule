@@ -3056,8 +3056,11 @@ export async function main(argv: string[]): Promise<void> {
     return;
   }
   if (line.command === "job" && line.rest[0] === "schema") {
-    const { kubernetesJobConfigSchema } = await import("@capsule-sdk/kubernetes");
-    printJson(kubernetesJobConfigSchema);
+    const schema =
+      line.adapter === "lambda"
+        ? (await import("./lambda-job-config.js")).lambdaJobConfigSchema
+        : (await import("@capsule-sdk/kubernetes")).kubernetesJobConfigSchema;
+    printJson(schema);
     return;
   }
   if (line.command === "machine" && line.rest[0] === "schema") {
@@ -3372,7 +3375,10 @@ export async function main(argv: string[]): Promise<void> {
         return;
       }
       let spec: RunJobSpec;
-      if (parsed.configFile !== undefined) {
+      if (parsed.configFile !== undefined && parsed.adapter === "lambda") {
+        const { parseLambdaJobConfig } = await import("./lambda-job-config.js");
+        spec = await readOperationConfig(parsed.configFile, "Lambda invocation config", parseLambdaJobConfig);
+      } else if (parsed.configFile !== undefined) {
         const { parseKubernetesJobConfig } = await import("@capsule-sdk/kubernetes");
         spec = await readOperationConfig(parsed.configFile, "Kubernetes Job config", parseKubernetesJobConfig);
       } else {

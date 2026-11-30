@@ -288,7 +288,7 @@ Until the npm release, `capsule` here means `node packages/cli/dist/index.js` ru
 
 The selected policy (`--policy-file`, or `policyFile` from the config) is enforced on every execution command, including each preview child, not only by `capsule policy explain`. A policy file that is missing or malformed fails before any provider is created. An unknown adapter name from a flag or the config fails and lists the valid names; only an omitted adapter falls back to Docker. The `neon` commands select Neon when no adapter is set and reject a contradictory `--adapter` or config adapter instead of rerouting.
 
-Use a [Docker sandbox JSON file](docs/cli.md#run-a-docker-sandbox-from-json) to run one command inside a request-owned container. Use a [Kubernetes Job JSON file](docs/cli.md#submit-a-kubernetes-job-from-json) to submit batch work to a selected namespace.
+Use a [Docker sandbox JSON file](docs/cli.md#run-a-docker-sandbox-from-json) to run one command inside a request-owned container. Use a [Kubernetes Job JSON file](docs/cli.md#submit-a-kubernetes-job-from-json) to submit batch work to a selected namespace. Use a [Lambda invocation JSON file](docs/cli.md#invoke-an-existing-lambda-function-from-json) to invoke an existing function.
 
 Cloud Run, Azure Container Apps, ECS, and Kubernetes support [schema-driven service deployment](docs/cli.md#deploy-a-service-from-json). Get the provider's JSON Schema with `capsule service schema --adapter <name> --json`, write a deployment file, and pass it to `capsule service deploy --config-file`.
 
