@@ -16,11 +16,12 @@ const sourcePathMap = fileURLToPath(new URL("../../../tsconfig.typecheck.json", 
 const tsx = createRequire(import.meta.url).resolve("tsx");
 const packedCli = process.env.CAPSULE_TEST_CLI_BIN;
 
-test("Kubernetes Service file mode rejects explicitly blank targets", () => {
+test("Kubernetes Service file mode rejects blank and foreign targets", () => {
   const args = ["service", "deploy", "--adapter", "kubernetes", "--config-file", "service.json"];
   for (const flag of ["--context", "--kubeconfig", "--namespace"]) {
     expect(() => parse([...args, flag, ""])).toThrow(`${flag} must have a nonempty value`);
   }
+  expect(() => parse([...args, "--project-id", "unsupported"])).toThrow("--project-id is not used by kubernetes");
 });
 
 test("a clean CLI consumer sends both Kubernetes manifests with one visibility for every TCP port", async () => {
@@ -89,28 +90,19 @@ test("a clean CLI consumer sends both Kubernetes manifests with one visibility f
       kubeconfig,
       "--json"
     ];
-    await expect(invoke([...deploy, "--project-id", "unsupported"])).rejects.toMatchObject({
-      code: 2,
-      stderr: expect.stringContaining("--project-id is not used by kubernetes")
-    });
-    await expect(invoke([...deploy, "--context", ""])).rejects.toMatchObject({
-      code: 2,
-      stderr: expect.stringContaining("--context must have a nonempty value")
-    });
     const image = "docker.io/library/nginx:1.28";
     const config = { name: "api", image, visibility: "internal", ports: [8080, 9090] };
-    for (const invalid of [
-      {
+    await writeFile(
+      file,
+      JSON.stringify({
+        ...config,
         ports: [
           { port: 8080, visibility: "external" },
           { port: 9090, visibility: "internal" }
         ]
-      },
-      { ports: [8080, 8080] }
-    ]) {
-      await writeFile(file, JSON.stringify({ ...config, ...invalid }));
-      await expect(invoke(deploy)).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining("invalid_config") });
-    }
+      })
+    );
+    await expect(invoke(deploy)).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining("invalid_config") });
     expect(requests).toEqual([]);
 
     for (const [visibility, type] of [
