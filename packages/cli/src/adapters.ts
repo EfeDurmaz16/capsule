@@ -52,12 +52,35 @@ interface ServiceDeployProfile {
   parse: (value: unknown) => DeployServiceSpec;
 }
 
+interface ServiceDeployProfileEntry {
+  targetOptions: readonly string[];
+  requiredTargetOptions?: readonly string[];
+  load: () => Promise<ServiceDeployProfile>;
+}
+
+export const kubernetesTargetOptions = ["namespace", "context", "kubeconfig"] as const;
+
 const serviceDeployProfiles = {
+  ecs: {
+    targetOptions: ["region", "cluster", "task-definition", "container-name", "subnet", "security-group"],
+    requiredTargetOptions: ["cluster", "task-definition", "container-name", "subnet"],
+    async load(): Promise<ServiceDeployProfile> {
+      const { ecsServiceDeployConfigSchema, parseECSServiceDeployConfig } = await import("@capsule-sdk/ecs");
+      return { schema: ecsServiceDeployConfigSchema, parse: parseECSServiceDeployConfig };
+    }
+  },
   "cloud-run": {
     targetOptions: ["project-id", "location"],
     async load(): Promise<ServiceDeployProfile> {
       const { cloudRunServiceDeployConfigSchema, parseCloudRunServiceDeployConfig } = await import("@capsule-sdk/cloud-run");
       return { schema: cloudRunServiceDeployConfigSchema, parse: parseCloudRunServiceDeployConfig };
+    }
+  },
+  kubernetes: {
+    targetOptions: kubernetesTargetOptions,
+    async load(): Promise<ServiceDeployProfile> {
+      const { kubernetesServiceDeployConfigSchema, parseKubernetesServiceDeployConfig } = await import("@capsule-sdk/kubernetes");
+      return { schema: kubernetesServiceDeployConfigSchema, parse: parseKubernetesServiceDeployConfig };
     }
   },
   "azure-container-apps": {
@@ -67,11 +90,11 @@ const serviceDeployProfiles = {
       return { schema: azureServiceDeployConfigSchema, parse: parseAzureServiceDeployConfig };
     }
   }
-};
+} satisfies Record<string, ServiceDeployProfileEntry>;
 
 export const serviceDeployProfileAdapters = Object.keys(serviceDeployProfiles);
 
-export function serviceDeployProfile(adapter: unknown) {
+export function serviceDeployProfile(adapter: unknown): ServiceDeployProfileEntry | undefined {
   if (typeof adapter !== "string" || !Object.hasOwn(serviceDeployProfiles, adapter)) return undefined;
   return serviceDeployProfiles[adapter as keyof typeof serviceDeployProfiles];
 }

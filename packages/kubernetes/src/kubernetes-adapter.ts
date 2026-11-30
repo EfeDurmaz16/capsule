@@ -42,6 +42,7 @@ import {
   type ServiceStatusResult,
   type ServiceStatusSpec
 } from "@capsule-sdk/core";
+import { maximumJobTimeoutMs } from "./job-config.js";
 
 interface KubernetesObject {
   metadata?: {
@@ -307,6 +308,9 @@ function operationLabels(name: string, spec: { labels?: Record<string, string>; 
 }
 
 function jobBody(name: string, spec: RunJobSpec) {
+  if (spec.timeoutMs !== undefined && spec.timeoutMs > maximumJobTimeoutMs) {
+    throw new AdapterExecutionError(`Kubernetes Job deadline exceeds the representable timeout of ${maximumJobTimeoutMs} ms.`);
+  }
   const matchLabels = operationLabels(name, spec, "job.run");
   return {
     apiVersion: "batch/v1",
@@ -1239,7 +1243,8 @@ export function kubernetes(options: KubernetesAdapterOptions = {}): CapsuleAdapt
         const startedAt = new Date();
         const policy = context.evaluatePolicy({ env: spec.env, timeoutMs: spec.timeoutMs });
         const name = spec.name === undefined ? generatedJobName() : kubernetesName(spec.name, "job.run");
-        const created = await getClients().batch.createNamespacedJob({ namespace, body: jobBody(name, spec) });
+        const body = jobBody(name, spec);
+        const created = await getClients().batch.createNamespacedJob({ namespace, body });
         const id = created.metadata?.name ?? name;
         const receipt = context.receipts
           ? context.createReceipt({

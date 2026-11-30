@@ -153,13 +153,227 @@ Color marks only the `Error:` prefix; the text says the same thing without it. P
 
 With no adapter from a flag or the config, Capsule uses `docker`. An unknown adapter name fails with exit 2 and lists the valid names.
 
+## Create a Fly Machine from JSON
+
+Run `capsule machine schema --adapter fly --json` to get the schema. Save the workload as `machine.json`:
+
+```json
+{
+  "name": "api",
+  "image": "registry.example.com/api:v1"
+}
+```
+
+```sh
+capsule machine create --adapter fly --app-name my-app --region ams --config-file machine.json
+```
+
+Set `FLY_API_TOKEN` for authentication. `--app-name` overrides `FLY_APP_NAME`. The Fly API selects the region if `--region` is omitted. Use `--policy-file` and `--receipt-file` for the same policy and receipt handling as flag-based creation. The file accepts only `name` and `image`.
+
+## Create an EC2 instance from JSON
+
+Run `capsule machine schema --adapter ec2 --json` to get the schema. Save the workload as `machine.json`:
+
+```json
+{
+  "name": "api",
+  "image": "ami-0123456789abcdef0",
+  "size": "t3.micro"
+}
+```
+
+```sh
+capsule machine create --adapter ec2 --region us-east-2 --config-file machine.json
+```
+
+Use an AMI available in the selected AWS region. The AWS SDK resolves credentials as it does for flag-based creation. Set the target region with `--region`, and optionally set `--subnet-id` and repeat `--security-group` for network selection. Use `--policy-file` and `--receipt-file` for the same policy and receipt handling as flag-based creation. The file accepts only `name`, `image` (AMI ID), and `size` (instance type). The qualified adapter name `aws.ec2` also works.
+
+## Run a Docker sandbox from JSON
+
+Run `capsule sandbox schema --adapter docker --json` to get the schema without Docker or a project config. Save this as `sandbox.json` and use a local Docker Engine. The image needs `sh` to start the sandbox's holding process.
+
+```json
+{
+  "image": "node:22",
+  "command": ["node", "-e", "console.log(process.argv[1])", "--", "hello from the sandbox"]
+}
+```
+
+```sh
+capsule sandbox --adapter docker --config-file sandbox.json --json
+```
+
+The array is passed as the executable and its arguments, including empty arguments. If you need shell interpretation, put the shell in the array explicitly. The CLI creates the sandbox for this invocation, runs the command, and attempts to destroy the sandbox when the command finishes or fails. Check the process exit code or `job.exitCode` in the JSON result to determine the command outcome. Docker uses its normal image pull policy. [Docker create](https://docs.docker.com/reference/cli/docker/container/create/) · [Docker exec](https://docs.docker.com/reference/cli/docker/container/exec/)
+
+Use either a file or `--image` and the command after `--`. Select Docker explicitly for file mode. Shared policy and receipt flags can accompany the file. SDK consumers can import `DockerSandboxConfig`, `dockerSandboxConfigSchema`, and `parseDockerSandboxConfig` from `@capsule-sdk/docker`. Use the returned image with `capsule.sandbox.create` and the command with the sandbox's `exec` method.
+
+## Run an E2B sandbox from JSON
+
+Run `capsule sandbox schema --adapter e2b --json` to get the schema without E2B credentials or a project config. Save this as `sandbox.json` and set the `E2B_API_KEY` environment variable for the run.
+
+```json
+{
+  "template": "base",
+  "command": ["/bin/echo", "hello from E2B"],
+  "timeoutMs": 60000
+}
+```
+
+```sh
+capsule sandbox --adapter e2b --config-file sandbox.json --json
+```
+
+`template` is an E2B template ID or alias. The optional `timeoutMs` sets the sandbox lifetime. The pinned E2B client rounds it up to seconds, and E2B applies provider and account limits. Capsule preserves literal command arguments, returns the command exit code, and attempts to destroy the sandbox after execution. The JSON result retains the selected template in `job.image`.
+
+Use `--policy-file` to apply a Capsule policy and `--receipt-file` to save the receipt. Credentials and network settings belong to the provider environment and Capsule policy respectively. [E2B sandbox API](https://github.com/e2b-dev/e2b/blob/main/spec/openapi.yml)
+
+## Run a Daytona sandbox from JSON
+
+Run `capsule sandbox schema --adapter daytona --json` to get the schema without Daytona credentials or a project config. Save this as `sandbox.json` and set `DAYTONA_API_KEY` in the environment before running it.
+
+```json
+{
+  "image": "node:22",
+  "command": ["node", "-e", "console.log(process.argv[1])", "--", "hello from Daytona"]
+}
+```
+
+```sh
+capsule sandbox --adapter daytona --config-file sandbox.json --json
+```
+
+Daytona builds a sandbox from the image. Capsule preserves literal arguments, returns the command's exit code, and attempts to destroy the sandbox after execution. Use either the config file or the existing `--image` flag and command after `--`. Use `--policy-file` for network policy and `--receipt-file` to save the receipt. [Daytona sandbox creation](https://www.daytona.io/docs/en/typescript-sdk/daytona/) · [Daytona command execution](https://www.daytona.io/docs/en/typescript-sdk/process/)
+
+### Modal one-shot sandbox config
+
+Run `capsule sandbox schema --adapter modal --json` to print the schema. Save the following as `sandbox.json`.
+
+```json
+{
+  "image": "debian:bookworm-slim",
+  "command": ["printf", "%s\\n", "hello from Modal"]
+}
+```
+
+```bash
+capsule sandbox --adapter modal --app-name my-app --config-file sandbox.json --json
+```
+
+The app defaults to `capsule` and the existing Modal adapter creates it if it is missing. The Modal SDK reads credentials from the active Modal profile or `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`. Set `MODAL_ENVIRONMENT` to select an environment. The CLI preserves literal arguments, returns the command's exit code, and attempts to terminate the sandbox after execution. Use `--policy-file` for Capsule policy and `--receipt-file` to save receipts. The legacy `--image` flag and command after `--` remain available as a separate invocation. [Modal Sandboxes](https://modal.com/docs/guide/sandboxes)
+
+## Submit a Kubernetes Job from JSON
+
+Run `capsule job schema --adapter kubernetes --json` to get the Job schema without a kubeconfig or provider credentials. Save this as `job.json`.
+
+```json
+{
+  "name": "demo-job",
+  "image": "node:22",
+  "command": ["node", "-e", "console.log('hello from the Job')"],
+  "timeoutMs": 1501
+}
+```
+
+```sh
+capsule job run --adapter kubernetes --config-file job.json \
+  --kubeconfig "$KUBECONFIG_FILE" --context "$KUBE_CONTEXT" --namespace preview --json
+```
+
+Capsule generates a Job name if the file omits it. Omitting `command` uses the image's default entrypoint and arguments. With a command array, Kubernetes expands `$(VAR)` in its command and argument fields and uses `$$` for a literal dollar sign. The Docker sandbox file passes its argument array directly to Docker. [Kubernetes command and argument fields](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/#Container)
+
+`timeoutMs` becomes a Job active deadline in whole seconds. Capsule applies any lower policy timeout first, then rounds up. For example, a request of 4,001 milliseconds with a policy cap of 1,501 milliseconds sends a two-second deadline. The maximum of 9,223,372,036,000 milliseconds fits the Kubernetes controller’s duration representation. The Job uses `backoffLimit: 0` and `restartPolicy: Never`. The CLI reports the newly submitted Job as `running` and returns its ID. Use `capsule job status --adapter kubernetes --id <id>` with the same target flags to observe completion. [Kubernetes Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/)
+
+File mode takes the image, name, and command from the file. Shared policy and receipt flags can accompany the file. SDK consumers can import `KubernetesJobConfig`, `kubernetesJobConfigSchema`, and `parseKubernetesJobConfig` from `@capsule-sdk/kubernetes` and pass the parsed config to `capsule.job.run`.
+
+## Invoke an existing Lambda function from JSON
+
+Run `capsule job schema --adapter lambda --json` to print the invocation schema without AWS credentials. Save this example as `invoke.json`.
+
+```json
+{
+  "image": "node:22",
+  "command": ["node", "-e", "console.log('hello from the invocation payload')"]
+}
+```
+
+```sh
+capsule job run --adapter aws.lambda --config-file invoke.json --region us-west-2 \
+  --function-name 'arn:aws:lambda:us-west-2:123456789012:function:my-function:staging' --json
+```
+
+`image` and the optional `command` are fields in the existing Capsule event payload. The function decides how to handle them. The invocation leaves deployed code, environment variables, and runtime image untouched.
+
+Pass the target with `--function-name` as a function name, full ARN, or partial ARN. Append an alias or published version with `:qualifier`. Authentication uses the AWS SDK default credential chain. Use `--region` to select the endpoint, or omit it to use the AWS SDK region configuration. [AWS Lambda Invoke API](https://docs.aws.amazon.com/lambda/latest/api/API_Invoke.html)
+
+File mode takes the workload only from the file. Use `--policy-file` and `--receipt-file` for the shared policy and receipt options. The existing synchronous call returns the function result, including a failed job when AWS reports a function error.
+
+## Create a Neon branch from JSON
+
+Run `capsule neon schema --json` to print the branch-create schema without a project config or credentials. Save this as `branch.json`.
+
+```json
+{
+  "project": "spring-pine-123456",
+  "name": "preview/pr-42",
+  "parent": "br-main-123456"
+}
+```
+
+```sh
+capsule neon branch-create --config-file branch.json --json
+```
+
+`project` and `name` are required. Omit `parent` to use the project's default branch. Neon expects the parent branch ID. The file owns these three fields, so pass either the file or the `--project`, `--name`, and optional `--parent` flags. Use `NEON_API_KEY` for authorization and `--database` with `--role` if you want Capsule to retrieve a connection URI. The CLI redacts that URI in its output. [Neon branch API](https://neon.com/docs/reference/api/branches/create-project-branch)
+
+## Deploy a Vercel edge module from JSON
+
+```sh
+capsule edge schema --adapter vercel --json
+capsule edge --adapter vercel --config-file edge.json --project-name my-project --json
+```
+
+```json
+{
+  "name": "capsule-edge",
+  "source": {
+    "path": "./dist/index.js",
+    "entrypoint": "api/index.js"
+  }
+}
+```
+
+The current working directory is the base for `source.path`. The adapter reads one UTF-8 module and uses its basename as the deployment path when `source.entrypoint` is omitted.
+
+File mode requires `--adapter vercel`. Pass the optional project and deployment target as `--project-name` and `--target`. Use `VERCEL_TOKEN` for credentials. File mode supports the standard policy and receipt flags.
+
+## Deploy a Cloudflare Worker from JSON
+
+```sh
+capsule edge schema --adapter cloudflare --json
+capsule edge --adapter cloudflare --config-file worker.json --json
+```
+
+```json
+{
+  "name": "capsule-worker",
+  "source": {
+    "path": "./dist/worker.js",
+    "entrypoint": "worker.js"
+  }
+}
+```
+
+The current working directory is the base for `source.path`. Supply a single built JavaScript module. When `source.entrypoint` is omitted, the adapter uses the basename of `source.path` as the module name. Set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the environment. File mode accepts the standard policy and receipt flags. Use the flag-based command for route management. Cloudflare creates a version and deploys it when the script upload succeeds. [Cloudflare Worker upload API](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/methods/update/)
+
 ## Deploy a service from JSON
 
-Cloud Run and Azure Container Apps publish a JSON Schema for their supported service deploy file. Use either `cloud-run` or `gcp.cloud-run` to discover the Cloud Run schema and deploy the same file. Schema discovery needs only the adapter name and works without provider credentials. Save the schema for editor completion or for a tool that produces configuration.
+Cloud Run, Azure Container Apps, ECS, and Kubernetes publish a JSON Schema for their supported service deploy file. Use either `cloud-run` or `gcp.cloud-run` to discover the Cloud Run schema and deploy the same file. Schema discovery needs only the adapter name and works without provider credentials. Save the schema for editor completion or for a tool that produces configuration.
 
 ```sh
 capsule service schema --adapter cloud-run --json > cloud-run.schema.json
 capsule service schema --adapter azure-container-apps --json > azure.schema.json
+capsule service schema --adapter aws.ecs --json > ecs.schema.json
+capsule service schema --adapter kubernetes --json > kubernetes.schema.json
 ```
 
 For Cloud Run, save this as `cloud-run.json`. Use an image that the project can pull. The port is the HTTP port inside the container. When using `secretEnv`, the Cloud Run service identity needs access to the referenced Secret Manager versions. A variable name can appear in either `env` or `secretEnv`.
@@ -190,9 +404,44 @@ For Azure, save this as `azure.json`. `internal` limits ingress to the Container
 capsule service deploy --config-file azure.json --adapter azure-container-apps --json
 ```
 
-Set your normal provider credentials and target before deploying. See the [Cloud Run](real-provider-quickstarts.md#cloud-run) and [Azure](real-provider-quickstarts.md#azure-container-apps) quickstarts. A deploy may create billable resources. The CLI validates the selected file before any provider request. Use either a deployment file or the workload flags `--name`, `--image`, `--port`, and `--secret-env`. Select the adapter explicitly. Its target flags and the shared policy and receipt flags can accompany a file.
+For ECS, save this as `ecs.json`. Use an existing Fargate task definition. Its container configuration supplies the image, ports, environment variables, and secrets. `desiredCount` is a non-negative integer in units of tasks and defaults to 1. ECS applies its own service quotas.
 
-SDK consumers can import `CloudRunServiceDeployConfig`, `cloudRunServiceDeployConfigSchema`, and `parseCloudRunServiceDeployConfig` from `@capsule-sdk/cloud-run`. The Azure equivalents are `AzureServiceDeployConfig`, `azureServiceDeployConfigSchema`, and `parseAzureServiceDeployConfig` from `@capsule-sdk/azure`. Both parsers return a spec for `capsule.service.deploy`. The file profiles cover only the input fields in the two schemas. Use the existing SDK operation spec for additional supported options.
+```json
+{
+  "name": "api",
+  "desiredCount": 1
+}
+```
+
+```sh
+capsule service deploy --config-file ecs.json --adapter aws.ecs \
+  --cluster "$ECS_CLUSTER" --task-definition "$ECS_TASK_DEFINITION" \
+  --container-name "$ECS_CONTAINER_NAME" --subnet "$ECS_SUBNET" --json
+```
+
+`ecs` and `aws.ecs` select the same adapter. The shared ECS adapter requires a container name for task operations. CreateService takes the container configuration from the task definition. Provide at least one subnet for the Fargate service. The CLI leaves task public IP assignment disabled, so the subnets need a route to the image registry. Use `--region` to override the AWS SDK region and repeat `--security-group` if needed. A successful create returns `deploying` while ECS starts the tasks. [Fargate task networking](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-tasks-services.html#fargate-task-networking)
+
+For Kubernetes, save this as `kubernetes.json`. The Deployment and Service use the same name and share the listed TCP ports. Each port must be unique, and one explicit visibility applies to every port. `internal` creates a `ClusterIP` Service. `external` requests `LoadBalancer`. The cluster's controller and networking determine whether a load balancer is provisioned and where it is reachable. Kubernetes normally allocates a NodePort for each LoadBalancer port. [Kubernetes Service types](https://kubernetes.io/docs/concepts/services-networking/service/#publishing-services-service-types) · [LoadBalancer NodePort allocation](https://kubernetes.io/docs/concepts/services-networking/service/#disabling-load-balancer-nodeport-allocation)
+
+```json
+{
+  "name": "api",
+  "image": "registry.example/my-api:1.0",
+  "visibility": "internal",
+  "ports": [8080, 9090]
+}
+```
+
+```sh
+capsule service deploy --config-file kubernetes.json --adapter kubernetes \
+  --kubeconfig "$KUBECONFIG_FILE" --context "$KUBE_CONTEXT" --namespace preview --json
+```
+
+Supply the cluster and credentials through the kubeconfig. `--context` selects the kubeconfig context. `--namespace` selects the target namespace and defaults to `default`.
+
+Set your normal provider credentials and target before deploying. See the [Cloud Run](real-provider-quickstarts.md#cloud-run), [Azure](real-provider-quickstarts.md#azure-container-apps), [ECS](real-provider-quickstarts.md#ecsfargate), and [Kubernetes](real-provider-quickstarts.md#kubernetes) quickstarts. A deploy may create billable resources. The CLI validates the selected file before any provider request. Use either a deployment file or the workload flags `--name`, `--image`, `--port`, and `--secret-env`. Select the adapter explicitly. Its target flags and the shared policy and receipt flags can accompany a file.
+
+SDK consumers can import `CloudRunServiceDeployConfig`, `cloudRunServiceDeployConfigSchema`, and `parseCloudRunServiceDeployConfig` from `@capsule-sdk/cloud-run`. The Azure equivalents are `AzureServiceDeployConfig`, `azureServiceDeployConfigSchema`, and `parseAzureServiceDeployConfig` from `@capsule-sdk/azure`. The ECS equivalents are `ECSServiceDeployConfig`, `ecsServiceDeployConfigSchema`, and `parseECSServiceDeployConfig` from `@capsule-sdk/ecs`. The Kubernetes equivalents are `KubernetesServiceDeployConfig`, `kubernetesServiceDeployConfigSchema`, and `parseKubernetesServiceDeployConfig` from `@capsule-sdk/kubernetes`. Each parser returns a spec for `capsule.service.deploy`. Each file profile covers the input fields in its schema. Use the existing SDK operation spec for additional supported options.
 
 ## gc
 

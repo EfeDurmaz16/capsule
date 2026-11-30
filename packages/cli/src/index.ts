@@ -77,6 +77,8 @@ import {
   type PreviewResourceRecord
 } from "@capsule-sdk/preview";
 import type { CloudRunServiceProviderOptions } from "@capsule-sdk/cloud-run";
+import type { DockerSandboxConfig } from "@capsule-sdk/docker";
+import type { E2BSandboxConfig } from "@capsule-sdk/e2b";
 import { presetCatalog, type PresetCatalogEntry } from "@capsule-sdk/presets";
 import { jsonlReceiptStore } from "@capsule-sdk/store-jsonl";
 import {
@@ -90,7 +92,7 @@ import {
   serviceDeployProfile,
   serviceDeployProfileAdapters
 } from "./adapters.js";
-import { commandSpecs, globalOptionSpecs, helpText, optionSpecs, parseCommandLine } from "./commands.js";
+import { commandSpecs, globalOptionSpecs, helpText, isEdgeSchema, optionSpecs, parseCommandLine } from "./commands.js";
 import {
   CliError,
   confirm,
@@ -2964,23 +2966,33 @@ async function requireServiceDeployProfile(adapter: string | undefined) {
   throw usageError(`Select a deploy configuration adapter with --adapter. Supported adapters: ${serviceDeployProfileAdapters.join(", ")}.`);
 }
 
-async function readServiceDeployConfig(path: string, adapter: string | undefined): Promise<DeployServiceSpec> {
-  const profile = await requireServiceDeployProfile(adapter);
+async function readOperationConfig<T>(path: string, label: string, parseConfig: (value: unknown) => T): Promise<T> {
   const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
-    throw invalidConfig(`Could not read the service deployment config (${error.code ?? "read failed"}).`);
+    throw invalidConfig(`Could not read ${label} (${error.code ?? "read failed"}).`);
   });
   let config: unknown;
   try {
     config = JSON.parse(text);
   } catch {
-    throw invalidConfig("Service deployment config is not valid JSON.");
+    throw invalidConfig(`${label} is not valid JSON.`);
   }
   try {
-    return profile.parse(config);
+    return parseConfig(config);
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     throw invalidConfig(error.message);
   }
+}
+
+async function sandboxConfigProfile(adapter: string | undefined) {
+  if (adapter === "e2b") {
+    const { e2bSandboxConfigSchema, parseE2BSandboxConfig } = await import("@capsule-sdk/e2b");
+    return { schema: e2bSandboxConfigSchema, parse: parseE2BSandboxConfig };
+  }
+  const { dockerSandboxConfigSchema, parseDockerSandboxConfig } = await import("@capsule-sdk/docker");
+  const provider = adapter === "daytona" ? "Daytona" : adapter === "modal" ? "Modal" : undefined;
+  const schema = provider ? { ...dockerSandboxConfigSchema, title: `${provider} one-shot sandbox config` } : dockerSandboxConfigSchema;
+  return { schema, parse: parseDockerSandboxConfig };
 }
 
 async function runEmulateCommand(parsed: ParsedArgs): Promise<void> {
@@ -3048,6 +3060,34 @@ export async function main(argv: string[]): Promise<void> {
     printJson((await requireServiceDeployProfile(line.adapter)).schema);
     return;
   }
+  if (line.command === "sandbox" && line.rest[0] === "schema") {
+    printJson((await sandboxConfigProfile(line.adapter)).schema);
+    return;
+  }
+  if (line.command === "job" && line.rest[0] === "schema") {
+    const schema =
+      line.adapter === "lambda"
+        ? (await import("./lambda-job-config.js")).lambdaJobConfigSchema
+        : (await import("@capsule-sdk/kubernetes")).kubernetesJobConfigSchema;
+    printJson(schema);
+    return;
+  }
+  if (line.command === "machine" && line.rest[0] === "schema") {
+    const { machineCreateConfigProfile } = await import("./machine-create-config.js");
+    printJson(machineCreateConfigProfile(line.adapter!).schema);
+    return;
+  }
+  if (line.command === "edge" && isEdgeSchema(line.name, line.positionals?.[0])) {
+    const { edgeDeployConfigProfile } = await import("./edge-deploy-config.js");
+    printJson(edgeDeployConfigProfile(line.adapter === "cloudflare" ? "cloudflare" : "vercel").schema);
+    return;
+  }
+  if (line.command === "neon" && line.rest[0] === "schema") {
+    selectNeonCommandAdapter(line);
+    const { neonBranchCreateConfigSchema } = await import("./neon-branch-config.js");
+    printJson(neonBranchCreateConfigSchema);
+    return;
+  }
   if (line.command === "adapter" && line.rest[0] === "namespaces") {
     printReport(
       line,
@@ -3089,17 +3129,23 @@ export async function main(argv: string[]): Promise<void> {
       return;
     }
     case "neon": {
+      let spec: CreateDatabaseBranchSpec | undefined;
+      if (parsed.configFile !== undefined) {
+        const { parseNeonBranchCreateConfig } = await import("./neon-branch-config.js");
+        spec = await readOperationConfig(parsed.configFile, "Neon branch create config", parseNeonBranchCreateConfig);
+      }
       const capsule = await createCapsule(selectNeonCommandAdapter(parsed), await loadEffectivePolicy(parsed));
       const action = parsed.rest[0];
-      const project = parsed.project;
+      const project = spec?.project ?? parsed.project;
       if (!project) {
         throw usageError("Missing --project.", "missing_value");
       }
       if (action === "branch-create") {
-        if (!parsed.name) {
+        const name = spec?.name ?? parsed.name;
+        if (!name) {
           throw usageError("Missing --name.", "missing_value");
         }
-        const branch = await capsule.database.branch.create({ project, name: parsed.name, parent: parsed.parent });
+        const branch = await capsule.database.branch.create(spec ?? { project, name, parent: parsed.parent });
         printJson({ ...branch, connectionString: branch.connectionString ? "[REDACTED]" : undefined });
         return;
       }
@@ -3308,20 +3354,20 @@ export async function main(argv: string[]): Promise<void> {
       if (parsed.adapter !== "cloudflare" && parsed.adapter !== "vercel") {
         throw usageError("edge requires --adapter cloudflare or --adapter vercel.", "missing_value");
       }
+      let spec: DeployEdgeSpec | undefined;
+      if (parsed.configFile !== undefined) {
+        const { edgeDeployConfigProfile } = await import("./edge-deploy-config.js");
+        const profile = edgeDeployConfigProfile(parsed.adapter);
+        spec = await readOperationConfig(parsed.configFile, profile.title, profile.parse);
+      }
       const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
-      if (!parsed.name) {
-        throw usageError("Missing --name.", "missing_value");
+      if (!spec) {
+        if (!parsed.name) throw usageError("Missing --name.", "missing_value");
+        const sourcePath = parsed.rest[0];
+        if (!sourcePath) throw usageError("Missing Worker module path.", "missing_value");
+        spec = { name: parsed.name, source: { path: sourcePath, entrypoint: parsed.entrypoint }, routes: parsed.routes };
       }
-      const sourcePath = parsed.rest[0];
-      if (!sourcePath) {
-        throw usageError("Missing Worker module path.", "missing_value");
-      }
-      const deployment = await capsule.edge.deploy({
-        name: parsed.name,
-        runtime: "workers",
-        source: { path: sourcePath, entrypoint: parsed.entrypoint },
-        routes: parsed.routes
-      });
+      const deployment = await capsule.edge.deploy({ ...spec, runtime: "workers" });
       printJson(deployment);
       return;
     }
@@ -3337,19 +3383,21 @@ export async function main(argv: string[]): Promise<void> {
         printJson(action === "status" ? await capsule.job.status({ id }) : await capsule.job.cancel({ id, reason: parsed.reason }));
         return;
       }
-      if (!parsed.image) {
-        throw usageError("Missing --image.", "missing_value");
+      let spec: RunJobSpec;
+      if (parsed.configFile !== undefined && parsed.adapter === "lambda") {
+        const { parseLambdaJobConfig } = await import("./lambda-job-config.js");
+        spec = await readOperationConfig(parsed.configFile, "Lambda invocation config", parseLambdaJobConfig);
+      } else if (parsed.configFile !== undefined) {
+        const { parseKubernetesJobConfig } = await import("@capsule-sdk/kubernetes");
+        spec = await readOperationConfig(parsed.configFile, "Kubernetes Job config", parseKubernetesJobConfig);
+      } else {
+        if (!parsed.image) throw usageError("Missing --image.", "missing_value");
+        spec = { name: parsed.name, image: parsed.image, command: parsed.passthrough?.length ? parsed.passthrough : undefined };
       }
-      const image = parsed.image;
-      const jobCommand = parsed.passthrough ?? [];
       // The same operation as `capsule run`: a lease and owner labels, so a killed run is found by gc.
       await withOwnedCapsule(parsed, async (capsule) => {
         requireCapability(capsule, parsed.adapter, "job.run");
-        const run = await capsule.job.run({
-          name: parsed.name,
-          image,
-          command: jobCommand.length > 0 ? jobCommand : undefined
-        });
+        const run = await capsule.job.run(spec);
         printJson(run);
       });
       return;
@@ -3360,7 +3408,8 @@ export async function main(argv: string[]): Promise<void> {
         throw usageError("service requires --adapter cloud-run, kubernetes, ecs, or azure-container-apps.", "missing_value");
       }
       if (parsed.configFile !== undefined) {
-        const spec = await readServiceDeployConfig(parsed.configFile, parsed.adapter);
+        const profile = await requireServiceDeployProfile(parsed.adapter);
+        const spec = await readOperationConfig(parsed.configFile, "Service deployment config", profile.parse);
         const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
         requireCapability(capsule, parsed.adapter, "service.deploy");
         printJson(await capsule.service.deploy(spec));
@@ -3410,6 +3459,14 @@ export async function main(argv: string[]): Promise<void> {
       if (parsed.adapter !== "ec2" && parsed.adapter !== "fly") {
         throw usageError("machine requires --adapter ec2 or --adapter fly.", "missing_value");
       }
+      if (parsed.configFile !== undefined) {
+        const { machineCreateConfigProfile } = await import("./machine-create-config.js");
+        const { schema, parse } = machineCreateConfigProfile(parsed.adapter);
+        const spec = await readOperationConfig(parsed.configFile, schema.title, parse);
+        const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
+        printJson(await capsule.machine.create({ ...spec, region: parsed.region }));
+        return;
+      }
       const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
       if (!parsed.name) {
         throw usageError("Missing --name.", "missing_value");
@@ -3434,13 +3491,30 @@ export async function main(argv: string[]): Promise<void> {
       return;
     }
     case "sandbox": {
+      const config =
+        parsed.configFile === undefined
+          ? {
+              image: parsed.image ?? "node:22",
+              command: parsed.passthrough?.length ? parsed.passthrough : ["node", "-e", "console.log('hello from sandbox')"]
+            }
+          : await readOperationConfig<DockerSandboxConfig | E2BSandboxConfig>(
+              parsed.configFile,
+              "Sandbox config",
+              (await sandboxConfigProfile(parsed.adapter)).parse
+            );
+      const spec = "template" in config ? { image: config.template, timeoutMs: config.timeoutMs } : { image: config.image };
+      const { command: program } = config;
       await withOwnedCapsule(parsed, async (capsule) => {
-        const image = parsed.image ?? "node:22";
-        const program = parsed.passthrough?.length ? parsed.passthrough : ["node", "-e", "console.log('hello from sandbox')"];
-        const sandbox = await capsule.sandbox.create({ image });
+        const sandbox = await capsule.sandbox.create(spec);
         try {
           const result = await sandbox.exec({ command: program });
-          process.exitCode = writeRun(modes, parsed, { adapter: capsule.adapterName(), image, command: program, status: "succeeded" }, result, result.receipt);
+          process.exitCode = writeRun(
+            modes,
+            parsed,
+            { adapter: capsule.adapterName(), image: spec.image, command: program, status: "succeeded" },
+            result,
+            result.receipt
+          );
         } finally {
           await sandbox.destroy();
         }

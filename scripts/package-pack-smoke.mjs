@@ -84,7 +84,7 @@ const packedSizeBudgetBytes = {
   "@capsule-sdk/vercel": 13 * kib,
   "@capsule-sdk/ai": 7 * kib,
   "@capsule-sdk/bridge-worker": 48 * kib,
-  "@capsule-sdk/cli": 44 * kib,
+  "@capsule-sdk/cli": 46 * kib,
   "@capsule-sdk/core": 61 * kib,
   "@capsule-sdk/presets": 7 * kib,
   "@capsule-sdk/preview": 14 * kib,
@@ -254,12 +254,46 @@ function smokeCliBin(fixtureDir) {
   if (report.adapter !== "docker" || report.capabilities?.sandbox?.create !== "native" || report.capabilities?.job?.run !== "native") {
     throw new Error("Packed capsule CLI did not execute against the default Docker adapter capabilities.");
   }
-  for (const [adapter, field] of [
-    ["cloud-run", "secretEnv"],
-    ["azure-container-apps", "ingress"]
+  const sandbox = JSON.parse(run("pnpm", ["exec", "capsule", "sandbox", "schema", "--adapter", "docker", "--json"], { cwd: fixtureDir }));
+  if (sandbox.additionalProperties !== false || sandbox.required?.join(",") !== "image,command" || sandbox.properties?.command?.minItems !== 1) {
+    throw new Error("Packed capsule CLI did not expose the Docker sandbox schema.");
+  }
+  const job = JSON.parse(run("pnpm", ["exec", "capsule", "job", "schema", "--adapter", "kubernetes", "--json"], { cwd: fixtureDir }));
+  if (job.additionalProperties !== false || job.required?.join(",") !== "image" || job.properties?.timeoutMs?.minimum !== 1) {
+    throw new Error("Packed capsule CLI did not expose the Kubernetes Job schema.");
+  }
+  const neon = JSON.parse(run("pnpm", ["exec", "capsule", "neon", "schema", "--json"], { cwd: fixtureDir }));
+  if (
+    neon.additionalProperties !== false ||
+    neon.required?.join(",") !== "project,name" ||
+    Object.keys(neon.properties ?? {}).join(",") !== "project,name,parent"
+  ) {
+    throw new Error("Packed capsule CLI did not expose the Neon branch create schema.");
+  }
+  const ec2 = JSON.parse(run("pnpm", ["exec", "capsule", "machine", "schema", "--adapter", "aws.ec2", "--json"], { cwd: fixtureDir }));
+  if (
+    ec2.additionalProperties !== false ||
+    ec2.required?.join(",") !== "name,image,size" ||
+    Object.keys(ec2.properties ?? {}).join(",") !== "name,image,size"
+  ) {
+    throw new Error("Packed capsule CLI did not expose the EC2 machine create schema.");
+  }
+  const fly = JSON.parse(run("pnpm", ["exec", "capsule", "machine", "schema", "--adapter", "fly", "--json"], { cwd: fixtureDir }));
+  if (fly.additionalProperties !== false || fly.required?.join(",") !== "name,image" || Object.keys(fly.properties ?? {}).join(",") !== "name,image") {
+    throw new Error("Packed capsule CLI did not expose the Fly machine create schema.");
+  }
+  const vercel = JSON.parse(run("pnpm", ["exec", "capsule", "edge", "schema", "--adapter", "vercel", "--json"], { cwd: fixtureDir }));
+  if (vercel.additionalProperties !== false || vercel.required?.join(",") !== "name,source" || vercel.properties?.source?.required?.join(",") !== "path") {
+    throw new Error("Packed capsule CLI did not expose the Vercel edge deploy schema.");
+  }
+  for (const [adapter, field, required] of [
+    ["cloud-run", "secretEnv", "name,image"],
+    ["azure-container-apps", "ingress", "name,image"],
+    ["aws.ecs", "desiredCount", "name"],
+    ["kubernetes", "visibility", "name,image,visibility,ports"]
   ]) {
     const schema = JSON.parse(run("pnpm", ["exec", "capsule", "service", "schema", "--adapter", adapter, "--json"], { cwd: fixtureDir }));
-    if (schema.additionalProperties !== false || !schema.properties?.[field] || schema.required?.join(",") !== "name,image") {
+    if (schema.additionalProperties !== false || !schema.properties?.[field] || schema.required?.join(",") !== required) {
       throw new Error(`Packed capsule CLI did not expose the ${adapter} service deployment schema.`);
     }
   }
