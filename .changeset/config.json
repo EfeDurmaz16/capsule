@@ -14,6 +14,7 @@
     "@capsule-sdk/example-policy-receipts",
     "@capsule-sdk/example-preview-environment-model",
     "@capsule-sdk/example-provider-presets",
+    "@capsule-sdk/example-resumable-preview",
     "@capsule-sdk/example-sandbox-docker",
     "@capsule-sdk/example-stripe-projects-provisioning",
     "@capsule-sdk/test-utils"
