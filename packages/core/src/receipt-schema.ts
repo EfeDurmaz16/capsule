@@ -5,6 +5,11 @@ export const capsuleReceiptJsonSchema = {
   type: "object",
   additionalProperties: false,
   required: ["id", "type", "provider", "adapter", "capabilityPath", "supportLevel", "startedAt", "finishedAt", "durationMs", "policy"],
+  if: {
+    required: ["metadata"],
+    properties: { metadata: { type: "object", required: ["providerEvidence"], properties: { providerEvidence: { const: "provider-http" } } } }
+  },
+  then: { properties: { supportLevel: { const: "emulated" } } },
   properties: {
     id: { type: "string" },
     schemaVersion: { type: "string", const: "capsule.receipt.v1" },
@@ -146,6 +151,10 @@ export const capsuleReceiptJsonSchema = {
       type: "object",
       additionalProperties: true,
       properties: {
+        providerEvidence: {
+          const: "provider-http",
+          description: "The real adapter observed a local provider HTTP emulator. The receipt support level is emulated."
+        },
         providerRequestId: {
           type: "string",
           description:

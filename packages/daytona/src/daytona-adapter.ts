@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { isIP } from "node:net";
 import { posix } from "node:path";
 import { Daytona } from "@daytona/sdk";
@@ -54,7 +55,7 @@ interface DaytonaSandboxLike {
     downloadFile(remotePath: string, timeoutSeconds?: number): Promise<Buffer>;
     listFiles(path: string): Promise<DaytonaFileInfo[]>;
   };
-  delete(timeoutSeconds?: number): Promise<void>;
+  delete(timeoutSeconds?: number, wait?: boolean): Promise<void>;
 }
 
 interface DaytonaClientLike {
@@ -82,7 +83,7 @@ type CleanupAwareError = Error & { cleanup?: DaytonaSandboxCleanupMetadata };
 
 const provider = "daytona";
 const adapter = "daytona";
-const adapterVersion = "0.1.1";
+const adapterVersion = manifest.version;
 
 export const daytonaCapabilities: CapabilityMap = {
   sandbox: {
@@ -224,7 +225,8 @@ function daytonaReceiptMetadata(metadata: Record<string, unknown> = {}): Record<
 }
 
 function defaultClient(options: DaytonaAdapterOptions): DaytonaClientLike {
-  return new Daytona({ apiKey: options.apiKey, apiUrl: options.apiUrl, target: options.target }) as unknown as DaytonaClientLike;
+  // This adapter owns short-lived HTTP operations and opens no persistent event socket.
+  return new Daytona({ apiKey: options.apiKey, apiUrl: options.apiUrl, target: options.target, useDeprecatedPolling: true }) as unknown as DaytonaClientLike;
 }
 
 function policyNotes(context: AdapterContext): string[] {
@@ -267,7 +269,7 @@ async function deleteSandboxAfterFailure(
     status: "deleted"
   };
   try {
-    await sandbox.delete();
+    await sandbox.delete(undefined, true);
   } catch (cleanupError) {
     cleanup.status = "failed";
     cleanup.error = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
@@ -358,7 +360,7 @@ class DaytonaCapsuleSandbox implements Sandbox {
 
   async destroy(): Promise<void> {
     const startedAt = new Date();
-    await this.sandbox.delete();
+    await this.sandbox.delete(undefined, true);
     if (this.context.receipts) {
       this.context.createReceipt({
         type: "sandbox.destroy",
