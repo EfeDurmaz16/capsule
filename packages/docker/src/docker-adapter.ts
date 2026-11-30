@@ -594,6 +594,7 @@ class DockerSandbox implements Sandbox {
   ) {}
 
   async exec(spec: ExecSpec): Promise<ExecResult> {
+    spec.signal?.throwIfAborted();
     const startedAt = new Date();
     const policy = this.context.evaluatePolicy({ env: spec.env, timeoutMs: spec.timeoutMs });
     const command = normalizeCommand(spec.command);
@@ -607,12 +608,24 @@ class DockerSandbox implements Sandbox {
     // bounds.deadlineMs bounds the whole exec, not only the capture: when it expires the runner kills the
     // docker CLI as a timeout does. The deadline is read from the resolved bounds, which validated it.
     const deadlineMs = spec.bounds?.deadlineMs === undefined ? undefined : outputBounds.stdout.deadlineMs;
-    const result = await this.runner(["exec", ...interactive, ...(spec.cwd ? ["--workdir", spec.cwd] : []), ...envArgs(spec.env), this.handle.id, ...command], {
-      timeoutMs: spec.timeoutMs,
-      ...(deadlineMs === undefined ? {} : { deadlineMs }),
-      input: spec.input,
-      outputBounds
-    });
+    let result: DockerCommandResult;
+    try {
+      result = await this.runner(["exec", ...interactive, ...(spec.cwd ? ["--workdir", spec.cwd] : []), ...envArgs(spec.env), this.handle.id, ...command], {
+        timeoutMs: spec.timeoutMs,
+        ...(deadlineMs === undefined ? {} : { deadlineMs }),
+        ...(spec.signal ? { signal: spec.signal } : {}),
+        input: spec.input,
+        outputBounds
+      });
+    } catch (error) {
+      if (spec.signal?.aborted && error instanceof Error && error.name === "AbortError") {
+        throw new UnknownOutcomeError(`Docker exec was aborted; the command may still be running in container ${this.handle.id}.`, {
+          operation: "sandbox.exec",
+          resource: sandboxLocator(this.handle.id)
+        });
+      }
+      throw error;
+    }
     const stdout = redactCapturedOutput(result.stdout, result.truncation?.stdout, spec.env, this.context.policy);
     if (result.timedOut || result.deadlineExceeded) {
       // Killing the docker exec client does not stop the process inside the container, so a timeout or
@@ -780,6 +793,7 @@ export function docker(options: DockerAdapterOptions = {}): CapsuleAdapter {
       }
     },
     sandbox: {
+      supportsExecAbort: true,
       create: async (spec: CreateSandboxSpec, context: AdapterContext): Promise<Sandbox> => {
         await ensureDocker(checkAvailable);
         const startedAt = new Date();

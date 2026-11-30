@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { describe, expect, test } from "vitest";
 import { Capsule } from "@capsule-sdk/core";
 import { liveResourceMetadata, liveTest, liveTestGate } from "@capsule-sdk/test-utils";
@@ -45,7 +46,7 @@ describe("azure container apps live smoke", () => {
           providerApiVersion: "2025-07-01",
           providerRegion: process.env.AZURE_LOCATION,
           runtimeVersion: process.version,
-          adapterVersion: "0.1.1"
+          adapterVersion: manifest.version
         });
       } finally {
         await capsule.service.delete({ id: name, reason: "capsule live smoke cleanup" }).catch(() => undefined);

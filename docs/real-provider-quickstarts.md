@@ -42,6 +42,12 @@ Caveat: local Docker is not safe for hostile untrusted code by default. `network
 
 Time limits: `sandbox.exec` `timeoutMs` and `bounds.deadlineMs` both kill the local docker CLI when they expire, and exec then throws `UnknownOutcomeError` with the output captured so far. Only the client stops; the process may keep running inside the container, so reconcile it (or destroy the sandbox) before retrying. `job.run` is bounded by `timeoutMs` alone and removes its container on timeout.
 
+Request cancellation: pass your web framework's request `AbortSignal` to `box.exec({ command, signal })`. See [the request-owned sandbox example](../examples/sandbox-docker/src/run-request.ts) for a helper that skips an already-aborted request and awaits `box.destroy()` in `finally`, even if the request has disconnected. Use this pattern with a sandbox dedicated to that request. If the request aborts during creation and creation succeeds, the helper skips exec and destroys the sandbox.
+
+An in-flight abort stops the local Docker client. Capsule reports `UnknownOutcomeError` with the sandbox ID because the command may still be running. Cleanup has its own timeout and inherits no request signal. The signal applies only while waiting for the command response. Adapter support must be explicit, and Docker is the first adapter to opt in.
+
+The [Effect v4 backend example](../examples/effect-docker/README.md) uses the same SDK operations and waits for cleanup in an Effect finalizer.
+
 ## E2B
 
 Status badges: [credentials: E2B_API_KEY] [cost risk: cloud sandbox runtime] [capabilities: sandbox native] [cleanup: sandbox.destroy]
@@ -290,7 +296,9 @@ capsule service deploy --adapter cloud-run --name capsule-api \
 
 Repeat `--secret-env` for multiple variables. A variable name can appear once across `env` and `secretEnv`. If a Capsule policy sets `secrets.allowed`, it also checks the names of secret-backed variables.
 
-`secretEnv` applies to new services. Use Cloud Run tooling to update container settings on a service with secret references. Capsule's current container update replaces the container list, including environment settings.
+For an existing service, the SDK can add or change Secret Manager references in a separate call to `capsule.service.update({ id, providerOptions })`. Pass only `secretEnv` in `providerOptions`. Capsule reads the current configuration and updates the single container by environment variable name. Other entries, mounts, probes, and resource settings are preserved. Omitted references remain configured. Capsule requires a service `etag`, one image-based container pinned by SHA-256 digest, and an explicit `cpuIdle` value if the container specifies resources. Use Cloud Run tooling for removals, plaintext-to-secret conversion, multi-container services, and other container changes on a service with secret references.
+
+Cloud Run rejects a stale `etag` as HTTP 409. A connection loss during PATCH can return `UnknownOutcomeError` because Cloud Run may have accepted the update. Call `service.update` again with the same references to reread the template. If the references already match, Capsule returns the observed service status without sending a second PATCH. Use an explicit secret version to select different secret material. The retry path compares reference names and versions and does not force a new revision for a matching alias. [Cloud Run Service REST resource](https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.services) · [Google resource freshness validation](https://google.aip.dev/154)
 
 [Cloud Run secret configuration and permissions](https://docs.cloud.google.com/run/docs/configuring/services/secrets) · [Cloud Run service identities](https://docs.cloud.google.com/run/docs/securing/service-identity)
 
@@ -350,6 +358,8 @@ const job = await capsule.job.run({
 });
 console.log(job.status, job.receipt);
 ```
+
+Every port in a Kubernetes Service must have the same visibility. Omitted visibility is private. Use separate Services for public and private workloads.
 
 Credentials: Kubernetes client configuration, usually `KUBECONFIG`, in-cluster config, or default kubeconfig discovery.
 
