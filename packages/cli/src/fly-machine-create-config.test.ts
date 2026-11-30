@@ -62,7 +62,7 @@ globalThis.fetch = (input, init) => {
 
     for (const args of [
       ["machine", "--config-file", "machine.json"],
-      ["machine", "--adapter", "ec2", "--config-file", "machine.json"],
+      ["machine", "--adapter", "docker", "--config-file", "machine.json"],
       [...machine, "schema", "--config-file", "machine.json"],
       [...fileArgs, "--name", "extra"],
       [...fileArgs, "--image", "extra"],
