@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
 import { AdapterExecutionError, Capsule, PolicyViolationError, runAdapterContract } from "@capsule-sdk/core";
 import { CloudRunClient, cloudRun, cloudRunCapabilities, type CloudRunServiceProviderOptions } from "./index.js";
@@ -62,7 +63,7 @@ describe("cloud-run adapter", () => {
       providerApiVersion: "run.googleapis.com/v2",
       providerRegion: "us-central1",
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1"
+      adapterVersion: manifest.version
     });
     expect(calls[0]?.url).toContain("/projects/proj/locations/us-central1/jobs?jobId=capsule-job");
     expect(calls[0]?.init.headers).toMatchObject({ authorization: "Bearer token" });
@@ -369,7 +370,7 @@ describe("cloud-run adapter", () => {
       capsule.service.deploy({ ...spec, providerOptions: { secretEnv: { SAFE: { secret: "service-token", value: "invalid-fixture" } } } })
     ).rejects.toThrow("explicit version");
     await expect(capsule.service.update({ id: "api", image: spec.image, providerOptions: { secretEnv: { SAFE: secretRef } } })).rejects.toThrow(
-      "secretEnv is supported only by service.deploy"
+      "must be sent separately"
     );
   });
 

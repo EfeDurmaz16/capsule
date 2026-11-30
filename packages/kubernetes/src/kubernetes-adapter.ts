@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { randomBytes } from "node:crypto";
 import * as k8s from "@kubernetes/client-node";
 import {
@@ -186,7 +187,7 @@ export interface KubernetesAdapterOptions {
 
 const provider = "kubernetes";
 const adapter = "kubernetes";
-const adapterVersion = "0.1.1";
+const adapterVersion = manifest.version;
 
 export const kubernetesCapabilities: CapabilityMap = {
   sandbox: {
