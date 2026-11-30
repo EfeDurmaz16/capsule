@@ -59,6 +59,7 @@ globalThis.fetch = (input, init) => {
     await writeFile(join(dir, "capsule.config.json"), "{invalid");
     const schema = JSON.parse((await invoke([...edge, "schema"])).stdout);
     expect(schema).toMatchObject({
+      title: "Vercel edge deploy config",
       additionalProperties: false,
       required: ["name", "source"],
       properties: { source: { additionalProperties: false, required: ["path"] } }
@@ -67,7 +68,7 @@ globalThis.fetch = (input, init) => {
     await rm(join(dir, "capsule.config.json"));
 
     for (const args of [
-      ["edge", "--adapter", "cloudflare", "--config-file", "configs/edge.json"],
+      ["edge", "--adapter", "docker", "--config-file", "configs/edge.json"],
       [...fileArgs, "schema"],
       [...fileArgs, "--name", "extra"],
       [...fileArgs, "--entrypoint", "extra.js"],

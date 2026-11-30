@@ -273,6 +273,25 @@ The current working directory is the base for `source.path`. The adapter reads o
 
 File mode requires `--adapter vercel`. Pass the optional project and deployment target as `--project-name` and `--target`. Use `VERCEL_TOKEN` for credentials. File mode supports the standard policy and receipt flags.
 
+## Deploy a Cloudflare Worker from JSON
+
+```sh
+capsule edge schema --adapter cloudflare --json
+capsule edge --adapter cloudflare --config-file worker.json --json
+```
+
+```json
+{
+  "name": "capsule-worker",
+  "source": {
+    "path": "./dist/worker.js",
+    "entrypoint": "worker.js"
+  }
+}
+```
+
+The current working directory is the base for `source.path`. Supply a single built JavaScript module. When `source.entrypoint` is omitted, the adapter uses the basename of `source.path` as the module name. Set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the environment. File mode accepts the standard policy and receipt flags. Use the flag-based command for route management. Cloudflare creates a version and deploys it when the script upload succeeds. [Cloudflare Worker upload API](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/methods/update/)
+
 ## Deploy a service from JSON
 
 Cloud Run, Azure Container Apps, ECS, and Kubernetes publish a JSON Schema for their supported service deploy file. Use either `cloud-run` or `gcp.cloud-run` to discover the Cloud Run schema and deploy the same file. Schema discovery needs only the adapter name and works without provider credentials. Save the schema for editor completion or for a tool that produces configuration.

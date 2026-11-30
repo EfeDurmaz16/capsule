@@ -240,8 +240,8 @@ export const commandSpecs: Record<string, CommandSpec> = {
     summary: "Deploy an edge function",
     usage: [
       "edge --adapter cloudflare|vercel --name <name> [options] <module>",
-      "edge --adapter vercel --config-file <file> [options]",
-      "edge schema --adapter vercel"
+      "edge --adapter cloudflare|vercel --config-file <file> [options]",
+      "edge schema --adapter cloudflare|vercel"
     ],
     options: [...executionOptions, "name", "entrypoint", "route", "config-file"],
     args: ["module"],
@@ -543,13 +543,16 @@ export function parseCommandLine(argv: string[]): ParsedLine {
     }
   }
   if (parsed.command === "edge" && (edgeSchema || target.configFile !== undefined)) {
-    if (target.adapter !== "vercel") throw usageError("Select --adapter vercel for edge schema or --config-file.");
+    if (target.adapter !== "cloudflare" && target.adapter !== "vercel") {
+      throw usageError("Select --adapter cloudflare or vercel for edge schema or --config-file.");
+    }
     if (target.configFile !== undefined) {
-      const allowed = ["adapter", "config-file", "project-name", "target", "policy-file", "receipt-file"];
+      const targets = ["config-file", ...(target.adapter === "vercel" ? ["project-name", "target"] : [])];
+      const allowed = ["adapter", "policy-file", "receipt-file", ...targets];
       const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
       if (unsupported) throw usageError(`--config-file cannot be combined with --${unsupported}.`);
       if (positionals.length > 0) throw usageError("--config-file cannot be combined with a module path.");
-      rejectBlankConfigTarget(["config-file", "project-name", "target"], target);
+      rejectBlankConfigTarget(targets, target);
     }
   }
   if (parsed.command === "neon" && target.configFile !== undefined) {
