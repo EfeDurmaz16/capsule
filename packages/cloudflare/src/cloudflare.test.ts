@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -66,7 +67,7 @@ describe("cloudflare adapter", () => {
     expect(deployment.receipt?.metadata).toMatchObject({
       providerApiVersion: "client/v4",
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1"
+      adapterVersion: manifest.version
     });
     expect(calls[0]?.url).toBe("https://api.cloudflare.com/client/v4/accounts/acct/workers/scripts/capsule-test");
     expect(calls[0]?.init.method).toBe("PUT");
@@ -156,7 +157,7 @@ describe("cloudflare adapter", () => {
     expect(version.receipt?.metadata).toMatchObject({
       providerApiVersion: "client/v4",
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1"
+      adapterVersion: manifest.version
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe("https://api.cloudflare.com/client/v4/accounts/acct/workers/scripts/capsule-test/versions");
