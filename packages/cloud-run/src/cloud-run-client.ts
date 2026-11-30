@@ -143,6 +143,18 @@ export interface CloudLoggingListEntriesResponse {
   nextPageToken?: string;
 }
 
+export const defaultCloudRunBaseUrl = "https://run.googleapis.com/v2";
+
+export function cloudRunServiceCreateRequest(parent: string, serviceId: string, body: unknown) {
+  return {
+    method: "POST",
+    path: `/${parent}/services`,
+    query: { serviceId },
+    body,
+    hideErrorBody: true
+  };
+}
+
 export class CloudRunClient {
   readonly projectId: string;
   readonly location: string;
@@ -160,7 +172,7 @@ export class CloudRunClient {
     }
     this.projectId = options.projectId;
     this.location = options.location;
-    this.baseUrl = options.baseUrl ?? "https://run.googleapis.com/v2";
+    this.baseUrl = options.baseUrl ?? defaultCloudRunBaseUrl;
     this.loggingBaseUrl = options.loggingBaseUrl ?? "https://logging.googleapis.com/v2";
     this.fetchImpl = options.fetch ?? globalThis.fetch;
     this.accessToken = options.accessToken;
@@ -234,13 +246,7 @@ export class CloudRunClient {
   }
 
   async createService(serviceId: string, body: unknown): Promise<CloudRunOperation> {
-    return await this.request<CloudRunOperation>({
-      method: "POST",
-      path: `/${this.parent()}/services`,
-      query: { serviceId },
-      body,
-      hideErrorBody: true
-    });
+    return await this.request<CloudRunOperation>(cloudRunServiceCreateRequest(this.parent(), serviceId, body));
   }
 
   async getService(name: string): Promise<CloudRunService> {
