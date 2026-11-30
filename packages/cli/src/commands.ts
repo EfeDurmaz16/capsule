@@ -262,7 +262,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
     actions: {
       "branch-create": { summary: "Create a branch" },
       "branch-delete": { summary: "Delete a branch (asks first)" },
-      schema: { summary: "Print the branch create JSON Schema" }
+      schema: { summary: "Print the branch create JSON Schema", options: ["adapter"] }
     },
     examples: ["neon branch-create --project <id> --name pr-42", "neon branch-create --config-file branch.json"]
   },
