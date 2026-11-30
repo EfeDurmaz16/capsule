@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import {
@@ -29,7 +30,7 @@ export interface VercelAdapterOptions extends VercelClientOptions {
 
 const provider = "vercel";
 const adapter = "vercel";
-const adapterVersion = "0.1.1";
+const adapterVersion = manifest.version;
 
 export const vercelCapabilities: CapabilityMap = {
   sandbox: {
