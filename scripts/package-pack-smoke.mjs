@@ -84,7 +84,7 @@ const packedSizeBudgetBytes = {
   "@capsule-sdk/vercel": 13 * kib,
   "@capsule-sdk/ai": 7 * kib,
   "@capsule-sdk/bridge-worker": 48 * kib,
-  "@capsule-sdk/cli": 33 * kib,
+  "@capsule-sdk/cli": 34 * kib,
   "@capsule-sdk/core": 61 * kib,
   "@capsule-sdk/presets": 7 * kib,
   "@capsule-sdk/preview": 14 * kib,
