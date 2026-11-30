@@ -2990,7 +2990,8 @@ async function sandboxConfigProfile(adapter: string | undefined) {
     return { schema: e2bSandboxConfigSchema, parse: parseE2BSandboxConfig };
   }
   const { dockerSandboxConfigSchema, parseDockerSandboxConfig } = await import("@capsule-sdk/docker");
-  const schema = adapter === "daytona" ? { ...dockerSandboxConfigSchema, title: "Daytona one-shot sandbox config" } : dockerSandboxConfigSchema;
+  const provider = adapter === "daytona" ? "Daytona" : adapter === "modal" ? "Modal" : undefined;
+  const schema = provider ? { ...dockerSandboxConfigSchema, title: `${provider} one-shot sandbox config` } : dockerSandboxConfigSchema;
   return { schema, parse: parseDockerSandboxConfig };
 }
 
