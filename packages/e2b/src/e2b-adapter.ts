@@ -77,7 +77,7 @@ export interface E2BAdapterOptions extends Pick<ConnectionOpts, "apiKey" | "apiU
   defaultTemplate?: string;
   defaultCwd?: string;
   secure?: boolean;
-  /** Require E2B IPv4 egress rules when the Capsule policy requests an allowlist. */
+  /** Require an E2B IPv4 egress rule request when Capsule policy uses allowlist mode. */
   enforceIpv4EgressAllowlist?: boolean;
   sandboxClass?: E2BSandboxClass;
 }
@@ -112,7 +112,7 @@ export const e2bCapabilities: CapabilityMap = {
     // sandbox ports on its own per-port hosts; CreateSandboxSpec.exposedPorts is not mapped.
     exposePort: "experimental",
     mountWorkspace: "unsupported",
-    networkPolicy: "native",
+    networkPolicy: "experimental",
     filesystemPolicy: "emulated",
     secretMounting: "emulated",
     streamingLogs: "unsupported",

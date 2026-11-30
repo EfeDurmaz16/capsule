@@ -108,6 +108,7 @@ describe("e2b adapter", () => {
   it("declares real sandbox capabilities", () => {
     expect(e2bCapabilities.sandbox?.create).toBe("native");
     expect(e2bCapabilities.sandbox?.exec).toBe("native");
+    expect(e2bCapabilities.sandbox?.networkPolicy).toBe("experimental");
     expect(e2bCapabilities.job?.run).toBe("unsupported");
   });
 
@@ -206,7 +207,16 @@ describe("e2b adapter", () => {
     const sandbox = await capsule.sandbox.create({ image: "base" });
     await sandbox.exec({ command: "true" });
     expect(FakeE2BSandbox.createdWith).toEqual(["base", { metadata: {} }]);
-    expect(store.receipts.map((receipt) => receipt.policy.network?.support)).toEqual(["unsupported", "unsupported"]);
+    await sandbox.writeFile("/workspace/input.txt", "fixture");
+    await sandbox.readFile("/workspace/input.txt");
+    await sandbox.listFiles("/workspace");
+    expect(store.receipts.map((receipt) => [receipt.type, receipt.policy.network?.support])).toEqual([
+      ["sandbox.create", "unsupported"],
+      ["sandbox.exec", "unsupported"],
+      ["sandbox.file.write", "experimental"],
+      ["sandbox.file.read", "experimental"],
+      ["sandbox.file.list", "experimental"]
+    ]);
   });
 
   it("creates a sandbox and maps file and exec operations", async () => {
