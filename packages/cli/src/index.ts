@@ -3060,6 +3060,11 @@ export async function main(argv: string[]): Promise<void> {
     printJson(kubernetesJobConfigSchema);
     return;
   }
+  if (line.command === "machine" && line.rest[0] === "schema") {
+    const { flyMachineCreateConfigSchema } = await import("./fly-machine-create-config.js");
+    printJson(flyMachineCreateConfigSchema);
+    return;
+  }
   if (line.command === "edge" && isEdgeSchema(line.name, line.positionals?.[0])) {
     const { vercelEdgeDeployConfigSchema } = await import("./vercel-edge-deploy-config.js");
     printJson(vercelEdgeDeployConfigSchema);
@@ -3437,6 +3442,13 @@ export async function main(argv: string[]): Promise<void> {
     case "machine": {
       if (parsed.adapter !== "ec2" && parsed.adapter !== "fly") {
         throw usageError("machine requires --adapter ec2 or --adapter fly.", "missing_value");
+      }
+      if (parsed.configFile !== undefined) {
+        const { parseFlyMachineCreateConfig } = await import("./fly-machine-create-config.js");
+        const spec = await readOperationConfig(parsed.configFile, "Fly machine create config", parseFlyMachineCreateConfig);
+        const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
+        printJson(await capsule.machine.create({ ...spec, region: parsed.region }));
+        return;
       }
       const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
       if (!parsed.name) {
