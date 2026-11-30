@@ -3066,8 +3066,8 @@ export async function main(argv: string[]): Promise<void> {
     return;
   }
   if (line.command === "edge" && isEdgeSchema(line.name, line.positionals?.[0])) {
-    const { vercelEdgeDeployConfigSchema } = await import("./vercel-edge-deploy-config.js");
-    printJson(vercelEdgeDeployConfigSchema);
+    const { edgeDeployConfigProfile } = await import("./edge-deploy-config.js");
+    printJson(edgeDeployConfigProfile(line.adapter === "cloudflare" ? "cloudflare" : "vercel").schema);
     return;
   }
   if (line.command === "neon" && line.rest[0] === "schema") {
@@ -3344,8 +3344,9 @@ export async function main(argv: string[]): Promise<void> {
       }
       let spec: DeployEdgeSpec | undefined;
       if (parsed.configFile !== undefined) {
-        const { parseVercelEdgeDeployConfig } = await import("./vercel-edge-deploy-config.js");
-        spec = await readOperationConfig(parsed.configFile, "Vercel edge deploy config", parseVercelEdgeDeployConfig);
+        const { edgeDeployConfigProfile } = await import("./edge-deploy-config.js");
+        const profile = edgeDeployConfigProfile(parsed.adapter);
+        spec = await readOperationConfig(parsed.configFile, profile.title, profile.parse);
       }
       const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
       if (!spec) {
