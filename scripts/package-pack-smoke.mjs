@@ -262,6 +262,14 @@ function smokeCliBin(fixtureDir) {
   if (job.additionalProperties !== false || job.required?.join(",") !== "image" || job.properties?.timeoutMs?.minimum !== 1) {
     throw new Error("Packed capsule CLI did not expose the Kubernetes Job schema.");
   }
+  const neon = JSON.parse(run("pnpm", ["exec", "capsule", "neon", "schema", "--json"], { cwd: fixtureDir }));
+  if (
+    neon.additionalProperties !== false ||
+    neon.required?.join(",") !== "project,name" ||
+    Object.keys(neon.properties ?? {}).join(",") !== "project,name,parent"
+  ) {
+    throw new Error("Packed capsule CLI did not expose the Neon branch create schema.");
+  }
   for (const [adapter, field, required] of [
     ["cloud-run", "secretEnv", "name,image"],
     ["azure-container-apps", "ingress", "name,image"],

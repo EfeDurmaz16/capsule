@@ -199,6 +199,24 @@ Capsule generates a Job name if the file omits it. Omitting `command` uses the i
 
 File mode takes the image, name, and command from the file. Shared policy and receipt flags can accompany the file. SDK consumers can import `KubernetesJobConfig`, `kubernetesJobConfigSchema`, and `parseKubernetesJobConfig` from `@capsule-sdk/kubernetes` and pass the parsed config to `capsule.job.run`.
 
+## Create a Neon branch from JSON
+
+Run `capsule neon schema --json` to print the branch-create schema without a project config or credentials. Save this as `branch.json`.
+
+```json
+{
+  "project": "spring-pine-123456",
+  "name": "preview/pr-42",
+  "parent": "br-main-123456"
+}
+```
+
+```sh
+capsule neon branch-create --config-file branch.json --json
+```
+
+`project` and `name` are required. Omit `parent` to use the project's default branch. Neon expects the parent branch ID. The file owns these three fields, so pass either the file or the `--project`, `--name`, and optional `--parent` flags. Use `NEON_API_KEY` for authorization and `--database` with `--role` if you want Capsule to retrieve a connection URI. The CLI redacts that URI in its output. [Neon branch API](https://neon.com/docs/reference/api/branches/create-project-branch)
+
 ## Deploy a service from JSON
 
 Cloud Run, Azure Container Apps, ECS, and Kubernetes publish a JSON Schema for their supported service deploy file. Use either `cloud-run` or `gcp.cloud-run` to discover the Cloud Run schema and deploy the same file. Schema discovery needs only the adapter name and works without provider credentials. Save the schema for editor completion or for a tool that produces configuration.

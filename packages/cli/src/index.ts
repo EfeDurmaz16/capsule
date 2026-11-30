@@ -2994,6 +2994,12 @@ export async function main(argv: string[]): Promise<void> {
     printJson(kubernetesJobConfigSchema);
     return;
   }
+  if (line.command === "neon" && line.rest[0] === "schema") {
+    selectNeonCommandAdapter(line);
+    const { neonBranchCreateConfigSchema } = await import("./neon-branch-config.js");
+    printJson(neonBranchCreateConfigSchema);
+    return;
+  }
   if (line.command === "adapter" && line.rest[0] === "namespaces") {
     printReport(
       line,
@@ -3031,17 +3037,23 @@ export async function main(argv: string[]): Promise<void> {
       return;
     }
     case "neon": {
+      let spec: CreateDatabaseBranchSpec | undefined;
+      if (parsed.configFile !== undefined) {
+        const { parseNeonBranchCreateConfig } = await import("./neon-branch-config.js");
+        spec = await readOperationConfig(parsed.configFile, "Neon branch create config", parseNeonBranchCreateConfig);
+      }
       const capsule = await createCapsule(selectNeonCommandAdapter(parsed), await loadEffectivePolicy(parsed));
       const action = parsed.rest[0];
-      const project = parsed.project;
+      const project = spec?.project ?? parsed.project;
       if (!project) {
         throw usageError("Missing --project.", "missing_value");
       }
       if (action === "branch-create") {
-        if (!parsed.name) {
+        const name = spec?.name ?? parsed.name;
+        if (!name) {
           throw usageError("Missing --name.", "missing_value");
         }
-        const branch = await capsule.database.branch.create({ project, name: parsed.name, parent: parsed.parent });
+        const branch = await capsule.database.branch.create(spec ?? { project, name, parent: parsed.parent });
         printJson({ ...branch, connectionString: branch.connectionString ? "[REDACTED]" : undefined });
         return;
       }

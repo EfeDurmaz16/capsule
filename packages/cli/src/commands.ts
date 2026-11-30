@@ -236,10 +236,19 @@ export const commandSpecs: Record<string, CommandSpec> = {
   },
   neon: {
     summary: "Create or delete a Neon branch",
-    usage: ["neon branch-create --project <id> --name <name> [options]", "neon branch-delete --project <id> --branch-id <id> --yes [--hard-delete]"],
-    options: [...executionOptions, "project", "name", "parent", "branch-id", "hard-delete", "yes"],
-    actions: { "branch-create": { summary: "Create a branch" }, "branch-delete": { summary: "Delete a branch (asks first)" } },
-    examples: ["neon branch-create --project <id> --name pr-42"]
+    usage: [
+      "neon branch-create --project <id> --name <name> [options]",
+      "neon branch-create --config-file <file> [options]",
+      "neon schema",
+      "neon branch-delete --project <id> --branch-id <id> --yes [--hard-delete]"
+    ],
+    options: [...executionOptions, "project", "name", "parent", "config-file", "branch-id", "hard-delete", "yes"],
+    actions: {
+      "branch-create": { summary: "Create a branch" },
+      "branch-delete": { summary: "Delete a branch (asks first)" },
+      schema: { summary: "Print the branch create JSON Schema" }
+    },
+    examples: ["neon branch-create --project <id> --name pr-42", "neon branch-create --config-file branch.json"]
   },
   preview: {
     summary: "Plan, create, or destroy a preview environment",
@@ -508,6 +517,12 @@ export function parseCommandLine(argv: string[]): ParsedLine {
   if (action === "schema") {
     const unsupported = seen.find((name) => name !== "adapter" && !globalOptionSpecs[name]);
     if (unsupported) throw usageError(`capsule ${parsed.command} schema does not take --${unsupported}.`, "unknown_option");
+  }
+  if (parsed.command === "neon" && target.configFile !== undefined) {
+    if (action !== "branch-create") throw usageError("--config-file requires neon branch-create.");
+    const allowed = ["adapter", "config-file", "database", "role", "policy-file", "receipt-file"];
+    const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
+    if (unsupported) throw usageError(`--config-file cannot be combined with --${unsupported}.`);
   }
   if (parsed.command === "service" && target.configFile !== undefined) {
     if (action !== "deploy") throw usageError("--config-file requires service deploy.");
