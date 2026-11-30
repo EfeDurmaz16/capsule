@@ -58,6 +58,8 @@ interface ServiceDeployProfileEntry {
   load: () => Promise<ServiceDeployProfile>;
 }
 
+export const kubernetesTargetOptions = ["namespace", "context", "kubeconfig"] as const;
+
 const serviceDeployProfiles = {
   ecs: {
     targetOptions: ["region", "cluster", "task-definition", "container-name", "subnet", "security-group"],
@@ -75,7 +77,7 @@ const serviceDeployProfiles = {
     }
   },
   kubernetes: {
-    targetOptions: ["namespace", "context", "kubeconfig"],
+    targetOptions: kubernetesTargetOptions,
     async load(): Promise<ServiceDeployProfile> {
       const { kubernetesServiceDeployConfigSchema, parseKubernetesServiceDeployConfig } = await import("@capsule-sdk/kubernetes");
       return { schema: kubernetesServiceDeployConfigSchema, parse: parseKubernetesServiceDeployConfig };

@@ -2986,6 +2986,11 @@ export async function main(argv: string[]): Promise<void> {
     printJson(dockerSandboxConfigSchema);
     return;
   }
+  if (line.command === "job" && line.rest[0] === "schema") {
+    const { kubernetesJobConfigSchema } = await import("@capsule-sdk/kubernetes");
+    printJson(kubernetesJobConfigSchema);
+    return;
+  }
   if (line.command === "adapter" && line.rest[0] === "namespaces") {
     printReport(
       line,
@@ -3271,19 +3276,18 @@ export async function main(argv: string[]): Promise<void> {
         printJson(action === "status" ? await capsule.job.status({ id }) : await capsule.job.cancel({ id, reason: parsed.reason }));
         return;
       }
-      if (!parsed.image) {
-        throw usageError("Missing --image.", "missing_value");
+      let spec: RunJobSpec;
+      if (parsed.configFile !== undefined) {
+        const { parseKubernetesJobConfig } = await import("@capsule-sdk/kubernetes");
+        spec = await readOperationConfig(parsed.configFile, "Kubernetes Job config", parseKubernetesJobConfig);
+      } else {
+        if (!parsed.image) throw usageError("Missing --image.", "missing_value");
+        spec = { name: parsed.name, image: parsed.image, command: parsed.passthrough?.length ? parsed.passthrough : undefined };
       }
-      const image = parsed.image;
-      const jobCommand = parsed.passthrough ?? [];
       // The same operation as `capsule run`: a lease and owner labels, so a killed run is found by gc.
       await withOwnedCapsule(parsed, async (capsule) => {
         requireCapability(capsule, parsed.adapter, "job.run");
-        const run = await capsule.job.run({
-          name: parsed.name,
-          image,
-          command: jobCommand.length > 0 ? jobCommand : undefined
-        });
+        const run = await capsule.job.run(spec);
         printJson(run);
       });
       return;

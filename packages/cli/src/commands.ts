@@ -1,7 +1,7 @@
 // One table drives parsing, help and shell completion. Every command lists the options it reads; any
 // other option, an unknown command or action, or an extra argument is a usage error before any work.
 import { parseArgs } from "node:util";
-import { canonicalAdapterName, serviceDeployProfile, serviceDeployProfileAdapters } from "./adapters.js";
+import { canonicalAdapterName, kubernetesTargetOptions, serviceDeployProfile, serviceDeployProfileAdapters } from "./adapters.js";
 import { usageError } from "./contract.js";
 
 type Kind = "string" | "array" | "boolean" | "number";
@@ -184,10 +184,17 @@ export const commandSpecs: Record<string, CommandSpec> = {
   },
   job: {
     summary: "Run, inspect, or cancel a provider job",
-    usage: ["job [run] --image <image> [options] [-- <command>...]", "job status --id <id> [options]", "job cancel --id <id> [--reason <text>] [options]"],
-    options: [...executionOptions, "name", "id", "reason"],
+    usage: [
+      "job [run] --image <image> [options] [-- <command>...]",
+      "job run --adapter kubernetes --config-file <file> [options]",
+      "job schema --adapter kubernetes [--json]",
+      "job status --id <id> [options]",
+      "job cancel --id <id> [--reason <text>] [options]"
+    ],
+    options: [...executionOptions, "name", "id", "reason", "config-file"],
     actions: {
       run: { summary: "Run a job (default)" },
+      schema: { summary: "Print the Kubernetes Job run JSON Schema" },
       status: { summary: "Show a job's status", args: ["id"] },
       cancel: { summary: "Cancel a job", args: ["id"] }
     },
@@ -498,7 +505,7 @@ export function parseCommandLine(argv: string[]): ParsedLine {
   // Resolve explicit names before any provider-specific argument checks or discovery.
   if (typeof target.adapter === "string") target.adapter = canonicalAdapterName(target.adapter);
   const action = path[1];
-  if (action === "schema" && (parsed.command === "service" || parsed.command === "sandbox")) {
+  if (action === "schema") {
     const unsupported = seen.find((name) => name !== "adapter" && !globalOptionSpecs[name]);
     if (unsupported) throw usageError(`capsule ${parsed.command} schema does not take --${unsupported}.`, "unknown_option");
   }
@@ -515,12 +522,7 @@ export function parseCommandLine(argv: string[]): ParsedLine {
     if (unsupported) throw usageError(`--${unsupported} is not used by ${String(target.adapter)} with --config-file.`);
     const missing = profile.requiredTargetOptions?.find((name) => !seen.includes(name));
     if (missing) throw usageError(`--${missing} is required by ${String(target.adapter)} with --config-file.`, "missing_value");
-    const blank = profile.targetOptions.find((name) => {
-      const value = target[optionSpecs[name]!.field];
-      if (Array.isArray(value)) return value.some((item: unknown) => typeof item !== "string" || !item.trim());
-      return typeof value === "string" && !value.trim();
-    });
-    if (blank) throw usageError(`--${blank} must have a nonempty value with --config-file.`, "missing_value");
+    rejectBlankConfigTarget(profile.targetOptions, target);
   }
   if (parsed.command === "sandbox" && (action === "schema" || target.configFile !== undefined)) {
     if (target.adapter !== "docker") throw usageError("Select --adapter docker for sandbox schema or --config-file.");
@@ -531,11 +533,31 @@ export function parseCommandLine(argv: string[]): ParsedLine {
       if (parsed.passthrough.length > 0) throw usageError("--config-file cannot be combined with a command after --.");
     }
   }
+  if (parsed.command === "job" && (action === "schema" || target.configFile !== undefined)) {
+    if (target.adapter !== "kubernetes") throw usageError("Select --adapter kubernetes for job schema or --config-file.");
+    if (target.configFile !== undefined) {
+      if (action !== "run") throw usageError("--config-file requires job run.");
+      const allowed = ["adapter", "config-file", "policy-file", "receipt-file", ...kubernetesTargetOptions];
+      const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
+      if (unsupported) throw usageError(`--config-file cannot be combined with --${unsupported}.`);
+      if (parsed.passthrough.length > 0) throw usageError("--config-file cannot be combined with a command after --.");
+      rejectBlankConfigTarget(kubernetesTargetOptions, target);
+    }
+  }
   const takesCommand = command.passthrough && (action === undefined || action === "run");
   if (parsed.passthrough.length > 0 && !takesCommand) {
     throw usageError(`capsule ${path.join(" ")} does not take a command after --.`, "invalid_arguments", { hint: helpHint(path) });
   }
   return parsed;
+}
+
+function rejectBlankConfigTarget(options: readonly string[], target: Record<string, unknown>): void {
+  const blank = options.find((name) => {
+    const value = target[optionSpecs[name]!.field];
+    if (Array.isArray(value)) return value.some((item: unknown) => typeof item !== "string" || !item.trim());
+    return typeof value === "string" && !value.trim();
+  });
+  if (blank) throw usageError(`--${blank} must have a nonempty value with --config-file.`, "missing_value");
 }
 
 function column(rows: Array<[string, string]>): string[] {
