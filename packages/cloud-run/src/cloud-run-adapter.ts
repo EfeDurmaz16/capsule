@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { randomBytes } from "node:crypto";
 import {
   AdapterExecutionError,
@@ -49,14 +50,14 @@ export interface CloudRunAdapterOptions extends CloudRunClientOptions {
 
 const provider = "cloud-run";
 const adapter = "cloud-run";
-const adapterVersion = "0.1.1";
+const adapterVersion = manifest.version;
 const providerApiVersion = "run.googleapis.com/v2";
 const loggingApiVersion = "logging.googleapis.com/v2";
 
 /** A Secret Manager identifier and exact version or version alias. */
 export type CloudRunSecretReference = { secret: string; version: string };
 
-/** Provider-specific options for Cloud Run service deployment. */
+/** Provider-specific options for Cloud Run service creation and secret-only updates. */
 export type CloudRunServiceProviderOptions = {
   secretEnv?: Record<string, CloudRunSecretReference>;
 };
@@ -131,7 +132,7 @@ function env(env?: Record<string, string>): Array<{ name: string; value: string 
   return Object.entries(env ?? {}).map(([name, value]) => ({ name, value }));
 }
 
-function serviceSecretEnv(spec: DeployServiceSpec): CloudRunSecretEnvEntry[] | undefined {
+export function serviceSecretEnv(spec: DeployServiceSpec | UpdateServiceSpec): CloudRunSecretEnvEntry[] | undefined {
   const entries = spec.providerOptions?.secretEnv;
   if (entries === undefined) return undefined;
   if (!entries || typeof entries !== "object" || Array.isArray(entries)) {
@@ -162,7 +163,7 @@ function serviceSecretEnv(spec: DeployServiceSpec): CloudRunSecretEnvEntry[] | u
   });
 }
 
-function serviceEnvForPolicy(envVars: Record<string, string> | undefined, references: CloudRunSecretEnvEntry[] | undefined) {
+function serviceEnvForPolicy(envVars: Record<string, string> | undefined, references: Array<{ name: string }> | undefined) {
   if (!references?.length) return envVars;
   // Apply the same environment-name allowlist without fetching or inspecting any secret value.
   return { ...envVars, ...Object.fromEntries(references.map(({ name }) => [name, ""])) };
@@ -224,7 +225,7 @@ function rejectCommandHealthcheck(spec: { healthcheck?: { command?: string[] | s
   }
 }
 
-function serviceBody(spec: DeployServiceSpec, references: CloudRunSecretEnvEntry[] | undefined) {
+export function serviceBody(spec: DeployServiceSpec, references: CloudRunSecretEnvEntry[] | undefined) {
   if (!spec.image) {
     throw new AdapterExecutionError("Cloud Run service.deploy requires spec.image. Source deploy is not implemented.");
   }
@@ -248,11 +249,6 @@ function serviceBody(spec: DeployServiceSpec, references: CloudRunSecretEnvEntry
 }
 
 function serviceUpdateBody(name: string, spec: UpdateServiceSpec): { body: Record<string, unknown>; updateMask: string[] } {
-  if (spec.providerOptions?.secretEnv !== undefined) {
-    throw new AdapterExecutionError(
-      "Cloud Run providerOptions.secretEnv is supported only by service.deploy. Use Cloud Run tooling to update existing references."
-    );
-  }
   if (spec.source) {
     throw new AdapterExecutionError("Cloud Run service.update from source is not implemented. Provide an image for revision updates.");
   }
@@ -300,6 +296,105 @@ function serviceUpdateBody(name: string, spec: UpdateServiceSpec): { body: Recor
   }
 
   return { body, updateMask };
+}
+
+const cloudRunContainerFields = new Set([
+  "name",
+  "image",
+  "command",
+  "args",
+  "env",
+  "resources",
+  "ports",
+  "volumeMounts",
+  "workingDir",
+  "livenessProbe",
+  "startupProbe",
+  "readinessProbe",
+  "dependsOn",
+  "sandboxLauncher",
+  "buildInfo"
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function validateSecretUpdate(spec: UpdateServiceSpec, references: CloudRunSecretEnvEntry[]): void {
+  if (references.length === 0) throw new AdapterExecutionError("Cloud Run service.update requires at least one secret environment reference.");
+  if (
+    spec.image !== undefined ||
+    spec.source !== undefined ||
+    spec.ports !== undefined ||
+    spec.env !== undefined ||
+    spec.resources !== undefined ||
+    spec.scale !== undefined ||
+    spec.healthcheck !== undefined ||
+    spec.labels !== undefined ||
+    Object.keys(spec.providerOptions ?? {}).some((key) => key !== "secretEnv")
+  ) {
+    throw new AdapterExecutionError("Cloud Run secret environment updates must be sent separately from other service changes or provider options.");
+  }
+}
+
+function observedSecretRef(source: unknown): CloudRunSecretReference | undefined {
+  if (!isRecord(source) || Object.keys(source).length !== 1 || !isRecord(source.secretKeyRef)) return undefined;
+  const { secret, version } = source.secretKeyRef;
+  if (Object.keys(source.secretKeyRef).length !== 2 || typeof secret !== "string" || !secret || typeof version !== "string" || !version) return undefined;
+  return { secret, version };
+}
+
+function secretUpdateBody(name: string, service: CloudRunService, references: CloudRunSecretEnvEntry[]) {
+  if (!isService(service) || typeof service.etag !== "string" || !service.etag.trim() || service.deleteTime) {
+    throw new AdapterExecutionError("Cloud Run secret environment updates require a current Service etag.");
+  }
+  const containers = service.template?.containers;
+  if (!Array.isArray(containers) || containers.length !== 1 || !isRecord(containers[0])) {
+    throw new AdapterExecutionError("Cloud Run secret environment updates require exactly one existing container.");
+  }
+  const container = containers[0];
+  if (typeof container.image !== "string" || !/^[^\s@]+@sha256:[a-f0-9]{64}$/.test(container.image)) {
+    throw new AdapterExecutionError("Cloud Run secret environment updates require the existing image to be pinned by SHA-256 digest.");
+  }
+  if (Object.keys(container).some((field) => !cloudRunContainerFields.has(field))) {
+    throw new AdapterExecutionError("Cloud Run returned container fields that Capsule cannot safely round-trip for a secret environment update.");
+  }
+  if (container.resources !== undefined && (!isRecord(container.resources) || typeof container.resources.cpuIdle !== "boolean")) {
+    throw new AdapterExecutionError("Cloud Run secret environment updates require an explicit cpuIdle value when the existing container defines resources.");
+  }
+  const existingEnv = container.env === undefined ? [] : container.env;
+  if (!Array.isArray(existingEnv)) throw new AdapterExecutionError("Cloud Run returned an unreadable container environment.");
+
+  const outstanding = new Map(references.map((reference) => [reference.name, reference]));
+  const seen = new Set<string>();
+  let changed = false;
+  const merged = existingEnv.map((entry: unknown) => {
+    if (!isRecord(entry) || typeof entry.name !== "string" || !entry.name || seen.has(entry.name)) {
+      throw new AdapterExecutionError("Cloud Run returned missing or duplicate environment names.");
+    }
+    const replacement = outstanding.get(entry.name);
+    const currentRef = observedSecretRef(entry.valueSource);
+    const fields = Object.keys(entry);
+    const valid = currentRef
+      ? fields.length === 2 && !Object.hasOwn(entry, "value")
+      : fields.length === 1 || (fields.length === 2 && typeof entry.value === "string");
+    if (!valid) throw new AdapterExecutionError("Cloud Run returned an environment entry that Capsule cannot safely round-trip.");
+    seen.add(entry.name);
+    if (!replacement) return { ...entry, name: entry.name };
+    if (!currentRef) throw new AdapterExecutionError("Cloud Run secret environment updates cannot replace an inline environment value.");
+    outstanding.delete(entry.name);
+    if (replacement.valueSource.secretKeyRef.secret !== currentRef.secret || replacement.valueSource.secretKeyRef.version !== currentRef.version) {
+      changed = true;
+    }
+    return replacement;
+  });
+  if (!changed && outstanding.size === 0) return undefined;
+  if (service.reconciling)
+    throw new AdapterExecutionError("Cloud Run is reconciling this service. Wait for the current update before changing secret references.");
+  merged.push(...outstanding.values());
+  const { buildInfo, ...writableContainer } = container;
+  // Field masks cannot address an element of a repeated field. Replay the observed container with its environment merged by name.
+  return { body: { name, etag: service.etag, template: { containers: [{ ...writableContainer, env: merged }] } }, env: merged };
 }
 
 function isExecution(value: unknown): value is CloudRunExecution {
@@ -739,17 +834,40 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
       },
       update: async (spec: UpdateServiceSpec, context: AdapterContext): Promise<ServiceDeployment> => {
         const startedAt = new Date();
-        const policy = context.evaluatePolicy({ env: spec.env });
+        const references = serviceSecretEnv(spec);
+        if (references) validateSecretUpdate(spec, references);
+        let policy = context.evaluatePolicy({ env: serviceEnvForPolicy(spec.env, references) });
         const client = getClient();
         const name = serviceName(client, spec.id);
-        const { body, updateMask } = serviceUpdateBody(name, spec);
-        const patch = await client.updateService(name, body, updateMask, {
-          forceNewRevision: providerBoolean(spec.providerOptions, "forceNewRevision", true)
-        });
-        const operation = await client.waitOperation(patch, "service");
-        const status = serviceOperationStatus(operation);
-        const service = status === "ready" ? await client.getService(name) : isService(operation.response) ? operation.response : { name };
-        const url = serviceUrl(service, operation);
+        let observed: CloudRunService = { name };
+        let request: ReturnType<typeof serviceUpdateBody> | undefined;
+        if (references) {
+          observed = await client.getService(name);
+          const change = secretUpdateBody(name, observed, references);
+          if (change) {
+            policy = context.evaluatePolicy({ env: serviceEnvForPolicy(undefined, change.env) });
+            request = { body: change.body, updateMask: ["template.containers"] };
+          }
+        } else {
+          request = serviceUpdateBody(name, spec);
+        }
+        let operation: CloudRunOperation | undefined;
+        if (request) {
+          const patch = await client.updateService(name, request.body, request.updateMask, {
+            forceNewRevision: references ? false : providerBoolean(spec.providerOptions, "forceNewRevision", true)
+          });
+          operation = await client.waitOperation(patch, "service");
+        }
+        const status = operation ? serviceOperationStatus(operation) : serviceStatus(observed);
+        const service = operation
+          ? status === "ready"
+            ? await client.getService(name)
+            : isService(operation.response)
+              ? operation.response
+              : { name }
+          : observed;
+        const url = operation ? serviceUrl(service, operation) : service.uri;
+        const updateMask = request?.updateMask ?? [];
         const revision = service.latestReadyRevision ?? service.latestCreatedRevision;
         const receipt = context.receipts
           ? context.createReceipt({
@@ -762,13 +880,21 @@ export function cloudRun(options: CloudRunAdapterOptions = {}): CapsuleAdapter {
                 ...policy,
                 notes: [
                   ...policy.notes,
-                  "Cloud Run service update is native through services.patch.",
-                  "forceNewRevision defaults to true so image tag re-pushes can produce a new revision."
+                  ...(references
+                    ? [
+                        request
+                          ? "Cloud Run updated secret environment references with a Service etag."
+                          : "Cloud Run secret environment references already matched."
+                      ]
+                    : [
+                        "Cloud Run service update is native through services.patch.",
+                        "forceNewRevision defaults to true so image tag re-pushes can produce a new revision."
+                      ])
                 ]
               },
               resource: { id: spec.id, name, status, url },
               metadata: cloudRunReceiptMetadata(client, {
-                operation: operation.name,
+                operation: operation?.name,
                 operationResource: publicServiceMetadata(operation),
                 updateMask,
                 revision
