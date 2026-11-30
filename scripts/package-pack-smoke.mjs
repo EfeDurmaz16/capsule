@@ -258,6 +258,10 @@ function smokeCliBin(fixtureDir) {
   if (sandbox.additionalProperties !== false || sandbox.required?.join(",") !== "image,command" || sandbox.properties?.command?.minItems !== 1) {
     throw new Error("Packed capsule CLI did not expose the Docker sandbox schema.");
   }
+  const job = JSON.parse(run("pnpm", ["exec", "capsule", "job", "schema", "--adapter", "kubernetes", "--json"], { cwd: fixtureDir }));
+  if (job.additionalProperties !== false || job.required?.join(",") !== "image" || job.properties?.timeoutMs?.minimum !== 1) {
+    throw new Error("Packed capsule CLI did not expose the Kubernetes Job schema.");
+  }
   for (const [adapter, field, required] of [
     ["cloud-run", "secretEnv", "name,image"],
     ["azure-container-apps", "ingress", "name,image"],

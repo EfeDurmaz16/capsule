@@ -1,9 +1,7 @@
 import type { DeployServiceSpec } from "@capsule-sdk/core";
 
-const component = "[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*";
-const registryLabel = "[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?";
-const registry = `${registryLabel}(?:\\.${registryLabel})*(?::[0-9]+)?`;
-const imageReference = `^(?:${registry}/)?${component}(?:/${component})*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$`;
+import { isWorkloadImage, workloadImageField } from "./workload-image.js";
+
 const visibilities = ["internal", "external"] as const;
 
 export interface KubernetesServiceDeployConfig {
@@ -21,7 +19,7 @@ export const kubernetesServiceDeployConfigSchema = {
   required: ["name", "image", "visibility", "ports"],
   properties: {
     name: { type: "string", pattern: "^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$", description: "RFC 1035 label for both the Deployment and Service." },
-    image: { type: "string", maxLength: 512, pattern: imageReference, description: "Container image reference with an optional tag or SHA-256 digest." },
+    image: workloadImageField,
     visibility: {
       enum: visibilities,
       description:
@@ -46,7 +44,7 @@ export function parseKubernetesServiceDeployConfig(value: unknown): DeployServic
   if (Object.keys(config).some((key) => !Object.hasOwn(fields, key))) throw new Error("Kubernetes deploy config contains an unsupported field.");
   const { name, image, visibility, ports } = config;
   if (typeof name !== "string" || !new RegExp(fields.name.pattern).test(name)) throw new Error("name must be a valid Kubernetes Service name.");
-  if (typeof image !== "string" || image.length > fields.image.maxLength || !new RegExp(fields.image.pattern).test(image)) {
+  if (!isWorkloadImage(image)) {
     throw new Error("image must be a supported container image reference.");
   }
   const selectedVisibility = fields.visibility.enum.find((option) => option === visibility);

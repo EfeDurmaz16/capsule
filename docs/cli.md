@@ -172,6 +172,30 @@ The array is passed as the executable and its arguments, including empty argumen
 
 Use either a file or `--image` and the command after `--`. Select Docker explicitly for file mode. Shared policy and receipt flags can accompany the file. SDK consumers can import `DockerSandboxConfig`, `dockerSandboxConfigSchema`, and `parseDockerSandboxConfig` from `@capsule-sdk/docker`. Use the returned image with `capsule.sandbox.create` and the command with the sandbox's `exec` method.
 
+## Submit a Kubernetes Job from JSON
+
+Run `capsule job schema --adapter kubernetes --json` to get the Job schema without a kubeconfig or provider credentials. Save this as `job.json`.
+
+```json
+{
+  "name": "demo-job",
+  "image": "node:22",
+  "command": ["node", "-e", "console.log('hello from the Job')"],
+  "timeoutMs": 1501
+}
+```
+
+```sh
+capsule job run --adapter kubernetes --config-file job.json \
+  --kubeconfig "$KUBECONFIG_FILE" --context "$KUBE_CONTEXT" --namespace preview --json
+```
+
+Capsule generates a Job name if the file omits it. Omitting `command` uses the image's default entrypoint and arguments. With a command array, Kubernetes expands `$(VAR)` in its command and argument fields and uses `$$` for a literal dollar sign. The Docker sandbox file passes its argument array directly to Docker. [Kubernetes command and argument fields](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/#Container)
+
+`timeoutMs` becomes a Job active deadline in whole seconds. Capsule applies any lower policy timeout first, then rounds up. For example, a request of 4,001 milliseconds with a policy cap of 1,501 milliseconds sends a two-second deadline. The maximum of 9,223,372,036,000 milliseconds fits the Kubernetes controller’s duration representation. The Job uses `backoffLimit: 0` and `restartPolicy: Never`. The CLI reports the newly submitted Job as `running` and returns its ID. Use `capsule job status --adapter kubernetes --id <id>` with the same target flags to observe completion. [Kubernetes Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/)
+
+File mode takes the image, name, and command from the file. Shared policy and receipt flags can accompany the file. SDK consumers can import `KubernetesJobConfig`, `kubernetesJobConfigSchema`, and `parseKubernetesJobConfig` from `@capsule-sdk/kubernetes` and pass the parsed config to `capsule.job.run`.
+
 ## Deploy a service from JSON
 
 Cloud Run, Azure Container Apps, ECS, and Kubernetes publish a JSON Schema for their supported service deploy file. Use either `cloud-run` or `gcp.cloud-run` to discover the Cloud Run schema and deploy the same file. Schema discovery needs only the adapter name and works without provider credentials. Save the schema for editor completion or for a tool that produces configuration.

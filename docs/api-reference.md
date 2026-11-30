@@ -711,8 +711,11 @@ Exports:
 - `kubernetes` (function)
 - `KubernetesAdapterOptions` (interface)
 - `kubernetesCapabilities` (const)
+- `KubernetesJobConfig` (interface)
+- `kubernetesJobConfigSchema` (const)
 - `KubernetesServiceDeployConfig` (interface)
 - `kubernetesServiceDeployConfigSchema` (const)
+- `parseKubernetesJobConfig` (function)
 - `parseKubernetesServiceDeployConfig` (function)
 
 ## @capsule-sdk/lambda
