@@ -57,6 +57,7 @@ instance-type s <type> EC2 instance type
 kubeconfig s <file> Kubernetes kubeconfig path
 left=leftAdapter s <name> First provider to compare
 location s <region> Cloud Run or Azure location
+mode s <mode> Emulation evidence mode (model, provider-http, or runtime)
 name s <name> Resource name
 namespace s <name> Kubernetes namespace
 out-dir s <dir> Directory to write files into
@@ -113,6 +114,7 @@ const executionOptions = [...providerOptions, "policy-file", "receipt-file"];
 interface ActionSpec {
   summary: string;
   args?: string[];
+  options?: string[];
 }
 
 export interface CommandSpec {
@@ -152,6 +154,16 @@ export const commandSpecs: Record<string, CommandSpec> = {
     usage: ["capabilities [--adapter <name>] [--explain]"],
     options: [...providerOptions, "explain"],
     examples: ["capabilities --adapter e2b", "capabilities --adapter kubernetes --namespace default --json"]
+  },
+  emulate: {
+    summary: "List and run offline provider scenarios",
+    usage: ["emulate list [--provider <name>]", "emulate run --provider <name> [--mode <mode>]"],
+    options: ["provider", "mode"],
+    actions: {
+      list: { summary: "List scenarios and available evidence modes", options: ["provider"] },
+      run: { summary: "Run one scenario in the selected mode (default: model)" }
+    },
+    examples: ["emulate list --json", "emulate run --provider vercel --mode model"]
   },
   doctor: {
     summary: "Check this machine: Node, Docker, and provider credentials",
@@ -205,7 +217,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
     options: [...executionOptions, "name", "id", "port", "secret-env", "config-file", "force", "reason", "yes"],
     actions: {
       deploy: { summary: "Deploy a service (default)" },
-      schema: { summary: "Print a service deploy configuration JSON Schema" },
+      schema: { summary: "Print a service deploy configuration JSON Schema", options: ["adapter"] },
       status: { summary: "Show a service's status", args: ["id"] },
       delete: { summary: "Delete a service (asks first)", args: ["id"] }
     },
@@ -496,9 +508,10 @@ export function parseCommandLine(argv: string[]): ParsedLine {
   // Resolve explicit names before any provider-specific argument checks or discovery.
   if (typeof target.adapter === "string") target.adapter = canonicalAdapterName(target.adapter);
   const action = path[1];
-  if (parsed.command === "service" && action === "schema") {
-    const unsupported = seen.find((name) => name !== "adapter" && !globalOptionSpecs[name]);
-    if (unsupported) throw usageError(`capsule service schema does not take --${unsupported}.`, "unknown_option");
+  const actionOptions = action === undefined ? undefined : command.actions?.[action]?.options;
+  const notHereForAction = actionOptions && seen.find((name) => !actionOptions.includes(name) && !globalOptionSpecs[name]);
+  if (notHereForAction) {
+    throw usageError(`capsule ${path.join(" ")} does not take --${notHereForAction}.`, "unknown_option", { hint: helpHint(path) });
   }
   if (parsed.command === "service" && target.configFile !== undefined) {
     if (action !== "deploy") throw usageError("--config-file requires service deploy.");

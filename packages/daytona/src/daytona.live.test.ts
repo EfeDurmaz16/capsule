@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { describe, expect, test } from "vitest";
 import { Capsule, MemoryReceiptStore } from "@capsule-sdk/core";
 import { liveResourceMetadata, liveTest, providerLiveTestGate } from "@capsule-sdk/test-utils";
@@ -62,7 +63,7 @@ describe("daytona live adapter", () => {
 
       expect(store.receipts.map((receipt) => receipt.type)).toEqual(["sandbox.create", "sandbox.exec", "sandbox.exec", "sandbox.destroy"]);
       for (const receipt of store.receipts) {
-        expect(receipt.metadata).toMatchObject({ runtimeVersion: process.version, adapterVersion: "0.1.1" });
+        expect(receipt.metadata).toMatchObject({ runtimeVersion: process.version, adapterVersion: manifest.version });
       }
     },
     120_000
