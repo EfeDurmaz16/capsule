@@ -136,13 +136,9 @@ export const commandSpecs: Record<string, CommandSpec> = {
   },
   sandbox: {
     summary: "Create a sandbox, run one command in it, then destroy it",
-    usage: [
-      "sandbox [options] -- <command>...",
-      "sandbox --adapter <docker|e2b> --config-file <file> [options]",
-      "sandbox schema --adapter <docker|e2b> [--json]"
-    ],
+    usage: ["sandbox [options] -- <command>...", "sandbox --adapter <docker|e2b> --config-file <file>", "sandbox schema --adapter <docker|e2b>"],
     options: [...executionOptions, "config-file"],
-    actions: { schema: { summary: "Print the sandbox configuration JSON Schema" } },
+    actions: { schema: { summary: "Print the sandbox config JSON Schema" } },
     defaultAction: "run",
     passthrough: true,
     examples: ['sandbox --adapter e2b -- node -e "console.log(1)"']
