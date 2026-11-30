@@ -29,6 +29,10 @@ Capsule does not pretend these providers are the same. Adapters declare a suppor
 
 Use a provider SDK directly when you build for one provider and need its full native API. Use Capsule when an agent platform, CI system, preview controller, or internal tool has to operate across providers and prove what happened. The longer argument lives in the [manifesto](docs/manifesto.md) and the [comparison](docs/comparison.md) (including how Capsule differs from ComputeSDK, Terraform/Pulumi, Nitric/Encore, and plain provider SDKs).
 
+## Infrastructure as code example
+
+[Deploy a Neon-backed Cloud Run API with Terraform](examples/resumable-preview/terraform/README.md). Capsule provides the preview app and verifies the deployed revision and database branch. A credential-free plan test checks that an image rollout updates only the Cloud Run service.
+
 ## How Capsule Works
 
 Every operation through Capsule follows a governed path:

@@ -7,6 +7,42 @@ on:
       - main
 
 jobs:
+  terraform-preview:
+    name: Terraform preview image-only plan
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: examples/resumable-preview/terraform
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      - name: Install locked providers
+        run: terraform init -backend=false -input=false -lockfile=readonly
+
+      - name: Validate the module
+        run: terraform validate
+
+      - name: Verify image-only diff against provider plans
+        run: node verify-plan.mjs
+
   verify:
     name: Typecheck, test, and build
     runs-on: ubuntu-latest
@@ -43,6 +79,9 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Verify the Terraform health probe against a local response fixture
+        run: pnpm --dir examples/resumable-preview test
 
       - name: Docker sandbox reconnect against the Engine fixture
         run: node --test examples/sandbox-docker/reconnect.test.mjs
