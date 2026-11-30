@@ -92,7 +92,7 @@ import {
   serviceDeployProfile,
   serviceDeployProfileAdapters
 } from "./adapters.js";
-import { commandSpecs, globalOptionSpecs, helpText, optionSpecs, parseCommandLine } from "./commands.js";
+import { commandSpecs, globalOptionSpecs, helpText, isEdgeSchema, optionSpecs, parseCommandLine } from "./commands.js";
 import {
   CliError,
   confirm,
@@ -2994,6 +2994,11 @@ export async function main(argv: string[]): Promise<void> {
     printJson(kubernetesJobConfigSchema);
     return;
   }
+  if (line.command === "edge" && isEdgeSchema(line.name, line.positionals?.[0])) {
+    const { vercelEdgeDeployConfigSchema } = await import("./vercel-edge-deploy-config.js");
+    printJson(vercelEdgeDeployConfigSchema);
+    return;
+  }
   if (line.command === "neon" && line.rest[0] === "schema") {
     selectNeonCommandAdapter(line);
     const { neonBranchCreateConfigSchema } = await import("./neon-branch-config.js");
@@ -3262,20 +3267,19 @@ export async function main(argv: string[]): Promise<void> {
       if (parsed.adapter !== "cloudflare" && parsed.adapter !== "vercel") {
         throw usageError("edge requires --adapter cloudflare or --adapter vercel.", "missing_value");
       }
+      let spec: DeployEdgeSpec | undefined;
+      if (parsed.configFile !== undefined) {
+        const { parseVercelEdgeDeployConfig } = await import("./vercel-edge-deploy-config.js");
+        spec = await readOperationConfig(parsed.configFile, "Vercel edge deploy config", parseVercelEdgeDeployConfig);
+      }
       const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
-      if (!parsed.name) {
-        throw usageError("Missing --name.", "missing_value");
+      if (!spec) {
+        if (!parsed.name) throw usageError("Missing --name.", "missing_value");
+        const sourcePath = parsed.rest[0];
+        if (!sourcePath) throw usageError("Missing Worker module path.", "missing_value");
+        spec = { name: parsed.name, source: { path: sourcePath, entrypoint: parsed.entrypoint }, routes: parsed.routes };
       }
-      const sourcePath = parsed.rest[0];
-      if (!sourcePath) {
-        throw usageError("Missing Worker module path.", "missing_value");
-      }
-      const deployment = await capsule.edge.deploy({
-        name: parsed.name,
-        runtime: "workers",
-        source: { path: sourcePath, entrypoint: parsed.entrypoint },
-        routes: parsed.routes
-      });
+      const deployment = await capsule.edge.deploy({ ...spec, runtime: "workers" });
       printJson(deployment);
       return;
     }

@@ -229,8 +229,12 @@ export const commandSpecs: Record<string, CommandSpec> = {
   },
   edge: {
     summary: "Deploy an edge function",
-    usage: ["edge --adapter cloudflare|vercel --name <name> [options] <module>"],
-    options: [...executionOptions, "name", "entrypoint", "route"],
+    usage: [
+      "edge --adapter cloudflare|vercel --name <name> [options] <module>",
+      "edge --adapter vercel --config-file <file> [options]",
+      "edge schema --adapter vercel"
+    ],
+    options: [...executionOptions, "name", "entrypoint", "route", "config-file"],
     args: ["module"],
     examples: ["edge --adapter cloudflare --name my-worker ./dist/worker.js"]
   },
@@ -513,10 +517,21 @@ export function parseCommandLine(argv: string[]): ParsedLine {
   }
   // Resolve explicit names before any provider-specific argument checks or discovery.
   if (typeof target.adapter === "string") target.adapter = canonicalAdapterName(target.adapter);
-  const action = path[1];
+  const edgeSchema = parsed.command === "edge" && isEdgeSchema(target.name, positionals[0]);
+  const action = edgeSchema ? "schema" : path[1];
   if (action === "schema") {
     const unsupported = seen.find((name) => name !== "adapter" && !globalOptionSpecs[name]);
     if (unsupported) throw usageError(`capsule ${parsed.command} schema does not take --${unsupported}.`, "unknown_option");
+  }
+  if (parsed.command === "edge" && (edgeSchema || target.configFile !== undefined)) {
+    if (target.adapter !== "vercel") throw usageError("Select --adapter vercel for edge schema or --config-file.");
+    if (target.configFile !== undefined) {
+      const allowed = ["adapter", "config-file", "project-name", "target", "policy-file", "receipt-file"];
+      const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
+      if (unsupported) throw usageError(`--config-file cannot be combined with --${unsupported}.`);
+      if (positionals.length > 0) throw usageError("--config-file cannot be combined with a module path.");
+      rejectBlankConfigTarget(["config-file", "project-name", "target"], target);
+    }
   }
   if (parsed.command === "neon" && target.configFile !== undefined) {
     if (action !== "branch-create") throw usageError("--config-file requires neon branch-create.");
@@ -566,6 +581,10 @@ export function parseCommandLine(argv: string[]): ParsedLine {
     throw usageError(`capsule ${path.join(" ")} does not take a command after --.`, "invalid_arguments", { hint: helpHint(path) });
   }
   return parsed;
+}
+
+export function isEdgeSchema(name: unknown, module: unknown): boolean {
+  return name === undefined && module === "schema";
 }
 
 function rejectBlankConfigTarget(options: readonly string[], target: Record<string, unknown>): void {

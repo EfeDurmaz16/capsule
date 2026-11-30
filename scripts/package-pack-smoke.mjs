@@ -270,6 +270,10 @@ function smokeCliBin(fixtureDir) {
   ) {
     throw new Error("Packed capsule CLI did not expose the Neon branch create schema.");
   }
+  const vercel = JSON.parse(run("pnpm", ["exec", "capsule", "edge", "schema", "--adapter", "vercel", "--json"], { cwd: fixtureDir }));
+  if (vercel.additionalProperties !== false || vercel.required?.join(",") !== "name,source" || vercel.properties?.source?.required?.join(",") !== "path") {
+    throw new Error("Packed capsule CLI did not expose the Vercel edge deploy schema.");
+  }
   for (const [adapter, field, required] of [
     ["cloud-run", "secretEnv", "name,image"],
     ["azure-container-apps", "ingress", "name,image"],
