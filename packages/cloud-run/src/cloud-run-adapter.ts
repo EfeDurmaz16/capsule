@@ -132,7 +132,7 @@ function env(env?: Record<string, string>): Array<{ name: string; value: string 
   return Object.entries(env ?? {}).map(([name, value]) => ({ name, value }));
 }
 
-function serviceSecretEnv(spec: DeployServiceSpec | UpdateServiceSpec): CloudRunSecretEnvEntry[] | undefined {
+export function serviceSecretEnv(spec: DeployServiceSpec | UpdateServiceSpec): CloudRunSecretEnvEntry[] | undefined {
   const entries = spec.providerOptions?.secretEnv;
   if (entries === undefined) return undefined;
   if (!entries || typeof entries !== "object" || Array.isArray(entries)) {
@@ -225,7 +225,7 @@ function rejectCommandHealthcheck(spec: { healthcheck?: { command?: string[] | s
   }
 }
 
-function serviceBody(spec: DeployServiceSpec, references: CloudRunSecretEnvEntry[] | undefined) {
+export function serviceBody(spec: DeployServiceSpec, references: CloudRunSecretEnvEntry[] | undefined) {
   if (!spec.image) {
     throw new AdapterExecutionError("Cloud Run service.deploy requires spec.image. Source deploy is not implemented.");
   }
