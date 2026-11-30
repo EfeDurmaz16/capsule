@@ -20,7 +20,7 @@ pnpm release:audit
 3. `pnpm pack` for every public package, with a packed size budget and a tarball contents check (package metadata and `dist` output only; no tests, fixtures, sources or env files);
 4. install smoke in a temporary fixture using the packed tarballs;
 5. package-name import smoke for every packed package;
-6. `@capsule-sdk/cli` bin smoke through `pnpm exec capsule capabilities`.
+6. `@capsule-sdk/cli` bin smoke through `pnpm exec capsule capabilities` and the Neon model and provider HTTP scenarios that load the packed runners.
 
 Before the first publish, verify manually with the npm account that will publish Capsule:
 
@@ -28,7 +28,7 @@ Before the first publish, verify manually with the npm account that will publish
 2. The publishing account has owner or maintainer permission for `@capsule-sdk`.
 3. Every intended public `@capsule-sdk/*` package name (ai, azure, bridge-worker, cli, cloud-run, cloudflare, core, daytona, docker, e2b, ec2, ecs, fly, gce, kubernetes, lambda, mock, modal, neon, presets, preview, store-jsonl, store-sqlite, vercel) is available under it.
 4. Two-factor authentication and npm provenance requirements match the release workflow.
-5. `NPM_TOKEN` is an automation token scoped to the organization/packages and stored only in GitHub Actions secrets.
+5. For token-based publication, set the GitHub Actions secret `NPM_TOKEN` to a granular access token with read/write publish access to the `@capsule-sdk` scope and Bypass 2FA enabled. An organization-management grant alone cannot publish a package. The release step lets Changesets configure npm authentication. npm plans to retire direct granular-token publication in January 2027. [npm access token rules](https://docs.npmjs.com/about-access-tokens/)
 6. The first release PR from Changesets is reviewed before publishing.
 
 After publication, update README badges and install text to reflect actual npm availability.

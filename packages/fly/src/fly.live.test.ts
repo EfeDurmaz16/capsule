@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { describe, expect, test } from "vitest";
 import { Capsule } from "@capsule-sdk/core";
 import { liveResourceMetadata, liveTest, liveTestGate } from "@capsule-sdk/test-utils";
@@ -35,7 +36,7 @@ describe("fly live smoke", () => {
           providerApiVersion: "machines/v1",
           providerRegion: expect.any(String),
           runtimeVersion: process.version,
-          adapterVersion: "0.1.1"
+          adapterVersion: manifest.version
         });
       } finally {
         if (machineId) {
