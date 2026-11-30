@@ -14,6 +14,7 @@ import { afterAll, describe, expect, it } from "vitest";
 const entry = realpathSync(fileURLToPath(new URL("./index.ts", import.meta.url)));
 const tsx = createRequire(import.meta.url).resolve("tsx");
 const sourcePathMap = fileURLToPath(new URL("../../../tsconfig.typecheck.json", import.meta.url));
+const packedCli = process.env.CAPSULE_TEST_CLI_BIN;
 const version = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
 
 // `docker run` prints one line to each stream and exits 3, like a failing program would.
@@ -22,6 +23,10 @@ printf '%s\\n' "$*" >> "$CAPSULE_FAKE_DOCKER_LOG"
 case "$1" in
   version) printf '27.0.0\\n' ;;
   run) printf 'program-out\\n'; printf 'program-err\\n' >&2; exit 3 ;;
+  create) printf 'fixture-container\\n' ;;
+  start) printf '%s\\n' "$2" ;;
+  exec) shift 2; printf '%s\\n' "$@"; exit "\${CAPSULE_FAKE_DOCKER_EXEC_STATUS:-0}" ;;
+  rm) printf '%s\\n' "$3" ;;
   *) exit 93 ;;
 esac
 `;
@@ -35,7 +40,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 function capsule(args: string[], env: Record<string, string> = {}, cwd = root) {
   writeFileSync(callLog, "", "utf8");
   const base: Record<string, string | undefined> = { ...process.env, CI: undefined, NO_COLOR: undefined, FORCE_COLOR: undefined };
-  const result = spawnSync(process.execPath, ["--import", tsx, entry, ...args], {
+  const result = spawnSync(process.execPath, [...(packedCli ? [packedCli] : ["--import", tsx, entry]), ...args], {
     cwd,
     encoding: "utf8",
     timeout: 60_000,
@@ -104,6 +109,69 @@ describe.skipIf(process.platform === "win32")("capsule CLI contract", () => {
     const execution = capsule(["run", "--adapter", "gcp.gce", "--", "node", "job.js"]);
     expect(execution).toMatchObject({ status: 2, stdout: "", dockerCalls: [] });
     expect(execution.stderr).toContain('Adapter "gcp.gce" is SDK-only. Use @capsule-sdk/gce.');
+  });
+
+  it("discovers the Docker sandbox schema with no Docker access or valid project config", () => {
+    const dir = mkdtempSync(join(root, "sandbox-schema-"));
+    writeFileSync(join(dir, "capsule.config.json"), "{invalid");
+    const schema = capsule(["sandbox", "schema", "--adapter", "docker", "--json"], {}, dir);
+    expect(schema).toMatchObject({ status: 0, stderr: "", dockerCalls: [] });
+    expect(JSON.parse(schema.stdout)).toMatchObject({
+      additionalProperties: false,
+      required: ["image", "command"],
+      properties: { command: { minItems: 1, prefixItems: [{ minLength: 1 }] } }
+    });
+    expect(capsule(["sandbox", "schema", "--adapter", "ecs", "--json"], {}, dir)).toMatchObject({ status: 2, dockerCalls: [] });
+  });
+
+  it("rejects conflicting flags and invalid Docker sandbox files before calling Docker", () => {
+    const dir = mkdtempSync(join(root, "sandbox-rejected-"));
+    const args = ["sandbox", "--adapter", "docker", "--config-file", "sandbox.json", "--json"];
+    for (const [extra, message] of [
+      [["--image", "other:fixture"], "cannot be combined with --image"],
+      [["--cluster", "unsupported"], "cannot be combined with --cluster"],
+      [["--", "echo"], "cannot be combined with a command after --"]
+    ] as const) {
+      const run = capsule([...args, ...extra], {}, dir);
+      expect(run).toMatchObject({ status: 2, stdout: "", dockerCalls: [] });
+      expect(run.stderr).toContain(message);
+    }
+    expect(capsule(["sandbox", "--config-file", "sandbox.json", "--json"], {}, dir)).toMatchObject({ status: 2, dockerCalls: [] });
+    for (const invalid of [
+      { cwd: "/var/tmp" },
+      { image: "--network=host" },
+      { image: "https://registry.example/image" },
+      { command: "echo hi" },
+      { command: [] },
+      { command: [""] },
+      { command: ["echo", "invalid\u0000argument"] }
+    ]) {
+      writeFileSync(join(dir, "sandbox.json"), JSON.stringify({ image: "node:22", command: ["echo"], ...invalid }));
+      const run = capsule(args, {}, dir);
+      expect(run).toMatchObject({ status: 2, stdout: "", dockerCalls: [] });
+      expect(run.stderr).toContain("invalid_config");
+    }
+  });
+
+  it("preserves literal argv and destroys the request sandbox on success and command failure", () => {
+    const dir = mkdtempSync(join(root, "sandbox-lifecycle-"));
+    const args = ["sandbox", "--adapter", "docker", "--config-file", "sandbox.json", "--json"];
+    const command = ["fixture-program", "two words", "", "$HOME", "--literal-option"];
+    writeFileSync(join(dir, "sandbox.json"), JSON.stringify({ image: "node:22", command }));
+    for (const exitCode of [0, 7]) {
+      const run = capsule(args, { CAPSULE_FAKE_DOCKER_EXEC_STATUS: String(exitCode) }, dir);
+      expect(run).toMatchObject({ status: exitCode, stderr: "" });
+      expect(JSON.parse(run.stdout)).toMatchObject({ job: { exitCode, command, stdout: command.join("\n") + "\n" } });
+      const lifecycle = run.dockerCalls.filter((call) => !call.startsWith("version "));
+      expect(lifecycle.map((call) => call.split(" ")[0])).toEqual(["create", "start", "exec", "rm"]);
+      expect(lifecycle[0]).toContain("capsule_job=");
+      expect(lifecycle[1]).toBe("start fixture-container");
+      expect(lifecycle[2]).toMatch(/^exec fixture-container /);
+      expect(lifecycle[3]).toBe("rm -f fixture-container");
+    }
+    const legacy = capsule(["sandbox", "--", "fixture-program", "legacy"], {}, dir);
+    expect(legacy).toMatchObject({ status: 0, stdout: "fixture-program\nlegacy\n" });
+    expect(legacy.dockerCalls.at(-1)).toBe("rm -f fixture-container");
   });
 
   it("strict arguments: stray tokens never join a container command, and options a command does not read fail", () => {

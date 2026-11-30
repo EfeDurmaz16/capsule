@@ -2937,19 +2937,18 @@ async function requireServiceDeployProfile(adapter: string | undefined) {
   throw usageError(`Select a deploy configuration adapter with --adapter. Supported adapters: ${serviceDeployProfileAdapters.join(", ")}.`);
 }
 
-async function readServiceDeployConfig(path: string, adapter: string | undefined): Promise<DeployServiceSpec> {
-  const profile = await requireServiceDeployProfile(adapter);
+async function readOperationConfig<T>(path: string, label: string, parseConfig: (value: unknown) => T): Promise<T> {
   const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
-    throw invalidConfig(`Could not read the service deployment config (${error.code ?? "read failed"}).`);
+    throw invalidConfig(`Could not read ${label} (${error.code ?? "read failed"}).`);
   });
   let config: unknown;
   try {
     config = JSON.parse(text);
   } catch {
-    throw invalidConfig("Service deployment config is not valid JSON.");
+    throw invalidConfig(`${label} is not valid JSON.`);
   }
   try {
-    return profile.parse(config);
+    return parseConfig(config);
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     throw invalidConfig(error.message);
@@ -2980,6 +2979,11 @@ export async function main(argv: string[]): Promise<void> {
   }
   if (line.command === "service" && line.rest[0] === "schema") {
     printJson((await requireServiceDeployProfile(line.adapter)).schema);
+    return;
+  }
+  if (line.command === "sandbox" && line.rest[0] === "schema") {
+    const { dockerSandboxConfigSchema } = await import("@capsule-sdk/docker");
+    printJson(dockerSandboxConfigSchema);
     return;
   }
   if (line.command === "adapter" && line.rest[0] === "namespaces") {
@@ -3290,7 +3294,8 @@ export async function main(argv: string[]): Promise<void> {
         throw usageError("service requires --adapter cloud-run, kubernetes, ecs, or azure-container-apps.", "missing_value");
       }
       if (parsed.configFile !== undefined) {
-        const spec = await readServiceDeployConfig(parsed.configFile, parsed.adapter);
+        const profile = await requireServiceDeployProfile(parsed.adapter);
+        const spec = await readOperationConfig(parsed.configFile, "Service deployment config", profile.parse);
         const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
         requireCapability(capsule, parsed.adapter, "service.deploy");
         printJson(await capsule.service.deploy(spec));
@@ -3364,9 +3369,15 @@ export async function main(argv: string[]): Promise<void> {
       return;
     }
     case "sandbox": {
+      const config =
+        parsed.configFile === undefined
+          ? {
+              image: parsed.image ?? "node:22",
+              command: parsed.passthrough?.length ? parsed.passthrough : ["node", "-e", "console.log('hello from sandbox')"]
+            }
+          : await readOperationConfig(parsed.configFile, "Docker sandbox config", (await import("@capsule-sdk/docker")).parseDockerSandboxConfig);
+      const { image, command: program } = config;
       await withOwnedCapsule(parsed, async (capsule) => {
-        const image = parsed.image ?? "node:22";
-        const program = parsed.passthrough?.length ? parsed.passthrough : ["node", "-e", "console.log('hello from sandbox')"];
         const sandbox = await capsule.sandbox.create({ image });
         try {
           const result = await sandbox.exec({ command: program });
