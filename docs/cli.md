@@ -234,6 +234,27 @@ capsule neon branch-create --config-file branch.json --json
 
 `project` and `name` are required. Omit `parent` to use the project's default branch. Neon expects the parent branch ID. The file owns these three fields, so pass either the file or the `--project`, `--name`, and optional `--parent` flags. Use `NEON_API_KEY` for authorization and `--database` with `--role` if you want Capsule to retrieve a connection URI. The CLI redacts that URI in its output. [Neon branch API](https://neon.com/docs/reference/api/branches/create-project-branch)
 
+## Deploy a Vercel edge module from JSON
+
+```sh
+capsule edge schema --adapter vercel --json
+capsule edge --adapter vercel --config-file edge.json --project-name my-project --json
+```
+
+```json
+{
+  "name": "capsule-edge",
+  "source": {
+    "path": "./dist/index.js",
+    "entrypoint": "api/index.js"
+  }
+}
+```
+
+The current working directory is the base for `source.path`. The adapter reads one UTF-8 module and uses its basename as the deployment path when `source.entrypoint` is omitted.
+
+File mode requires `--adapter vercel`. Pass the optional project and deployment target as `--project-name` and `--target`. Use `VERCEL_TOKEN` for credentials. File mode supports the standard policy and receipt flags.
+
 ## Deploy a service from JSON
 
 Cloud Run, Azure Container Apps, ECS, and Kubernetes publish a JSON Schema for their supported service deploy file. Use either `cloud-run` or `gcp.cloud-run` to discover the Cloud Run schema and deploy the same file. Schema discovery needs only the adapter name and works without provider credentials. Save the schema for editor completion or for a tool that produces configuration.

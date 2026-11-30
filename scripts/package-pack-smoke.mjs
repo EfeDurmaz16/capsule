@@ -84,7 +84,7 @@ const packedSizeBudgetBytes = {
   "@capsule-sdk/vercel": 13 * kib,
   "@capsule-sdk/ai": 7 * kib,
   "@capsule-sdk/bridge-worker": 48 * kib,
-  "@capsule-sdk/cli": 44 * kib,
+  "@capsule-sdk/cli": 45 * kib,
   "@capsule-sdk/core": 61 * kib,
   "@capsule-sdk/presets": 7 * kib,
   "@capsule-sdk/preview": 14 * kib,
@@ -269,6 +269,10 @@ function smokeCliBin(fixtureDir) {
     Object.keys(neon.properties ?? {}).join(",") !== "project,name,parent"
   ) {
     throw new Error("Packed capsule CLI did not expose the Neon branch create schema.");
+  }
+  const vercel = JSON.parse(run("pnpm", ["exec", "capsule", "edge", "schema", "--adapter", "vercel", "--json"], { cwd: fixtureDir }));
+  if (vercel.additionalProperties !== false || vercel.required?.join(",") !== "name,source" || vercel.properties?.source?.required?.join(",") !== "path") {
+    throw new Error("Packed capsule CLI did not expose the Vercel edge deploy schema.");
   }
   for (const [adapter, field, required] of [
     ["cloud-run", "secretEnv", "name,image"],
