@@ -139,7 +139,7 @@ function receiptSchemaErrors(receipt: unknown): string[] {
 
 /**
  * The subset of JSON Schema vocabulary that the exported receipt schema uses: type, const, enum,
- * required, properties, boolean additionalProperties and items. The runtime verdict is derived from
+ * required, properties, boolean additionalProperties, items and if/then. The runtime verdict is derived from
  * the exported schema object itself, so the two cannot drift. Annotation keywords such as
  * description are ignored. A schema keyword outside this subset fails loudly instead of being
  * silently accepted.
@@ -152,6 +152,8 @@ interface ReceiptSchemaNode {
   readonly properties?: Readonly<Record<string, ReceiptSchemaNode>>;
   readonly additionalProperties?: boolean;
   readonly items?: ReceiptSchemaNode;
+  readonly if?: ReceiptSchemaNode;
+  readonly then?: ReceiptSchemaNode;
 }
 
 const supportedSchemaKeywords = new Set([
@@ -165,7 +167,9 @@ const supportedSchemaKeywords = new Set([
   "required",
   "properties",
   "additionalProperties",
-  "items"
+  "items",
+  "if",
+  "then"
 ]);
 
 function validateSchemaNode(schema: ReceiptSchemaNode, value: unknown, path: string, errors: string[]): void {
@@ -173,6 +177,11 @@ function validateSchemaNode(schema: ReceiptSchemaNode, value: unknown, path: str
     if (!supportedSchemaKeywords.has(keyword)) {
       throw new Error(`Receipt schema keyword ${keyword} at ${path || "receipt"} is not supported by the runtime validator.`);
     }
+  }
+  if (schema.if && schema.then) {
+    const conditionErrors: string[] = [];
+    validateSchemaNode(schema.if, value, path, conditionErrors);
+    if (conditionErrors.length === 0) validateSchemaNode(schema.then, value, path, errors);
   }
   const label = path || "receipt";
   if (schema.type !== undefined && !matchesSchemaType(schema.type, value)) {
