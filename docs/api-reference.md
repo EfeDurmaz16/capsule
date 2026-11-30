@@ -55,6 +55,9 @@ Exports:
 - `AzureContainerAppsClient` (class)
 - `AzureContainerAppsClientOptions` (interface)
 - `AzureContainerAppsRequestOptions` (interface)
+- `AzureServiceDeployConfig` (type)
+- `azureServiceDeployConfigSchema` (const)
+- `parseAzureServiceDeployConfig` (function)
 
 ## @capsule-sdk/bridge-worker
 
@@ -240,6 +243,11 @@ Exports:
 - `CloudRunClientOptions` (interface)
 - `CloudRunExecution` (interface)
 - `CloudRunRevision` (interface)
+- `CloudRunSecretReference` (type)
+- `CloudRunServiceDeployConfig` (type)
+- `cloudRunServiceDeployConfigSchema` (const)
+- `CloudRunServiceProviderOptions` (type)
+- `parseCloudRunServiceDeployConfig` (function)
 
 ## @capsule-sdk/cloudflare
 

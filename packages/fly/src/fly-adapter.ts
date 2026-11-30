@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import {
   AdapterExecutionError,
   capsuleOperationTags,
@@ -50,7 +51,7 @@ interface FlyOkResponse {
 
 const provider = "fly";
 const adapter = "fly";
-const adapterVersion = "0.1.1";
+const adapterVersion = manifest.version;
 const providerApiVersion = "machines/v1";
 
 export const flyCapabilities: CapabilityMap = {

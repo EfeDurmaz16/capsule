@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import manifest from "../package.json" with { type: "json" };
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AdapterExecutionError,
@@ -236,11 +237,11 @@ describe("e2b adapter", () => {
     expect(result.receipt?.provider).toBe("e2b");
     expect(store.receipts.find((receipt) => receipt.type === "sandbox.create")?.metadata).toMatchObject({
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1"
+      adapterVersion: manifest.version
     });
     expect(result.receipt?.metadata).toMatchObject({
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1"
+      adapterVersion: manifest.version
     });
     expect(FakeE2BSandbox.instance.killed).toBe(true);
     expect(store.receipts.map((receipt) => receipt.type)).toEqual([
