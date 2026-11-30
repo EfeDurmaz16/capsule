@@ -223,8 +223,17 @@ export const commandSpecs: Record<string, CommandSpec> = {
   },
   machine: {
     summary: "Create a provider machine",
-    usage: ["machine --adapter ec2|fly --name <name> [options]"],
-    options: [...executionOptions, "name"],
+    usage: [
+      "machine --adapter ec2|fly --name <name> [options]",
+      "machine create --adapter fly --config-file <file> [options]",
+      "machine schema --adapter fly"
+    ],
+    options: [...executionOptions, "name", "config-file"],
+    actions: {
+      create: { summary: "Create a machine (default)" },
+      schema: { summary: "Print the Fly machine create configuration JSON Schema" }
+    },
+    defaultAction: "create",
     examples: ["machine --adapter fly --app-name my-app --name dev --image <image>"]
   },
   edge: {
@@ -522,6 +531,15 @@ export function parseCommandLine(argv: string[]): ParsedLine {
   if (action === "schema") {
     const unsupported = seen.find((name) => name !== "adapter" && !globalOptionSpecs[name]);
     if (unsupported) throw usageError(`capsule ${parsed.command} schema does not take --${unsupported}.`, "unknown_option");
+  }
+  if (parsed.command === "machine" && (action === "schema" || target.configFile !== undefined)) {
+    if (target.adapter !== "fly") throw usageError("Select --adapter fly for machine schema or --config-file.");
+    if (target.configFile !== undefined) {
+      const allowed = ["adapter", "config-file", "app-name", "region", "policy-file", "receipt-file"];
+      const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
+      if (unsupported) throw usageError(`--config-file cannot be combined with --${unsupported}.`);
+      rejectBlankConfigTarget(["config-file", "app-name", "region"], target);
+    }
   }
   if (parsed.command === "edge" && (edgeSchema || target.configFile !== undefined)) {
     if (target.adapter !== "vercel") throw usageError("Select --adapter vercel for edge schema or --config-file.");

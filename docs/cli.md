@@ -136,6 +136,23 @@ Color marks only the `Error:` prefix; the text says the same thing without it. P
 
 With no adapter from a flag or the config, Capsule uses `docker`. An unknown adapter name fails with exit 2 and lists the valid names.
 
+## Create a Fly Machine from JSON
+
+Run `capsule machine schema --adapter fly --json` to get the schema. Save the workload as `machine.json`:
+
+```json
+{
+  "name": "api",
+  "image": "registry.example.com/api:v1"
+}
+```
+
+```sh
+capsule machine create --adapter fly --app-name my-app --region ams --config-file machine.json
+```
+
+Set `FLY_API_TOKEN` for authentication. `--app-name` overrides `FLY_APP_NAME`. The Fly API selects the region if `--region` is omitted. Use `--policy-file` and `--receipt-file` for the same policy and receipt handling as flag-based creation. The file accepts only `name` and `image`.
+
 ## Run a Docker sandbox from JSON
 
 Run `capsule sandbox schema --adapter docker --json` to get the schema without Docker or a project config. Save this as `sandbox.json` and use a local Docker Engine. The image needs `sh` to start the sandbox's holding process.
