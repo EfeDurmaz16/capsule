@@ -115,7 +115,7 @@ A failure prints nothing on stdout and one single-line JSON document on stderr:
 
 All 15 providers have a `model` and a `provider-http` scenario. A provider HTTP scenario starts a fixture server on an ephemeral loopback port and runs the provider adapter with a clean working directory, home, and synthetic credentials. The Docker scenario uses the installed Docker CLI to call the fixture Engine API. It needs the Docker CLI on `PATH`.
 
-Provider HTTP output includes observed request methods and paths, plus the Capsule receipts for those operations. The receipts record `supportLevel: "emulated"` and `metadata.providerEvidence: "provider-http"`. They attest to the selected adapter operations against the local provider API fixture. The catalog lists each tested operation. `runtime` currently exits with `unsupported_capability`.
+Provider HTTP output includes observed request methods and paths, plus the Capsule receipts for those operations. The receipts record `supportLevel: "emulated"` and `metadata.providerEvidence: "provider-http"`. They attest to the selected adapter operations against the local provider API fixture. The catalog lists each tested operation. `runtime` currently exits with `unsupported_capability`. To check the full catalog from an installed tarball consumer, use [packed provider conformance](release-rollback.md#packed-provider-conformance).
 
 ## Exit codes
 
