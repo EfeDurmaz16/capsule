@@ -6,6 +6,7 @@ import { AdapterExecutionError, Capsule, PendingOperationError, ProviderRetryabl
 import { CloudRunClient, cloudRun } from "./index.js";
 
 const execution = "projects/p/locations/l/jobs/j/executions/e";
+const service = "projects/p/locations/l/services/s";
 
 function endlessBody(counter: { pulls: number }, status = 503): Response {
   const chunk = new TextEncoder().encode("x".repeat(1024));
@@ -81,6 +82,34 @@ describe("cloud-run HTTP handling (GAP-09)", () => {
     const error = await capsule.job.run({ name: "j", image: "i" }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(UnknownOutcomeError);
     expect(error).toMatchObject({ retrySafe: false });
+  });
+
+  it("keeps Cloud Run PATCH errors typed when no update ran or when the response was received", async () => {
+    const denied = new TypeError("cannot connect", { cause: { code: "ECONNREFUSED" } });
+    const fetchFixture = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(denied)
+      .mockResolvedValueOnce(new Response("not json", { status: 200 }));
+    const client = new CloudRunClient({ projectId: "p", location: "l", accessToken: "fake", fetch: fetchFixture });
+    await expect(client.updateService(service, {}, ["template.containers"])).rejects.toBe(denied);
+    const malformed = await client.updateService(service, {}, ["template.containers"]).catch((error: unknown) => error);
+    expect(malformed).toBeInstanceOf(AdapterExecutionError);
+    expect(malformed).not.toBeInstanceOf(UnknownOutcomeError);
+    expect(malformed).toMatchObject({ message: expect.stringContaining("not valid JSON"), cause: { status: 200 } });
+    await expect(client.updateService(service, { invalid: 1n }, ["template.containers"])).rejects.toBeInstanceOf(TypeError);
+    expect(fetchFixture).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves credential failures and non-service-PATCH transports unchanged", async () => {
+    const disconnected = new TypeError("connection lost", { cause: { code: "UND_ERR_SOCKET" } });
+    vi.spyOn(GoogleAuth.prototype, "getClient").mockRejectedValueOnce(disconnected);
+    const fetchFixture = vi.fn<typeof fetch>().mockRejectedValue(disconnected);
+    const adc = new CloudRunClient({ projectId: "p", location: "l", fetch: fetchFixture });
+    await expect(adc.updateService(service, {}, ["template.containers"])).rejects.toBe(disconnected);
+    expect(fetchFixture).not.toHaveBeenCalled();
+    const client = new CloudRunClient({ projectId: "p", location: "l", accessToken: "fake", fetch: fetchFixture });
+    await expect(client.getService(service)).rejects.toBe(disconnected);
+    await expect(client.createJob("j", {})).rejects.toBe(disconnected);
   });
 });
 

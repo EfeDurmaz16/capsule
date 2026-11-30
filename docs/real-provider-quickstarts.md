@@ -296,7 +296,9 @@ capsule service deploy --adapter cloud-run --name capsule-api \
 
 Repeat `--secret-env` for multiple variables. A variable name can appear once across `env` and `secretEnv`. If a Capsule policy sets `secrets.allowed`, it also checks the names of secret-backed variables.
 
-`secretEnv` applies to new services. Use Cloud Run tooling to update container settings on a service with secret references. Capsule's current container update replaces the container list, including environment settings.
+For an existing service, the SDK can add or change Secret Manager references in a separate call to `capsule.service.update({ id, providerOptions })`. Pass only `secretEnv` in `providerOptions`. Capsule reads the current configuration and updates the single container by environment variable name. Other entries, mounts, probes, and resource settings are preserved. Omitted references remain configured. Capsule requires a service `etag`, one image-based container pinned by SHA-256 digest, and an explicit `cpuIdle` value if the container specifies resources. Use Cloud Run tooling for removals, plaintext-to-secret conversion, multi-container services, and other container changes on a service with secret references.
+
+Cloud Run rejects a stale `etag` as HTTP 409. A connection loss during PATCH can return `UnknownOutcomeError` because Cloud Run may have accepted the update. Call `service.update` again with the same references to reread the template. If the references already match, Capsule returns the observed service status without sending a second PATCH. Use an explicit secret version to select different secret material. The retry path compares reference names and versions and does not force a new revision for a matching alias. [Cloud Run Service REST resource](https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.services) · [Google resource freshness validation](https://google.aip.dev/154)
 
 [Cloud Run secret configuration and permissions](https://docs.cloud.google.com/run/docs/configuring/services/secrets) · [Cloud Run service identities](https://docs.cloud.google.com/run/docs/securing/service-identity)
 
