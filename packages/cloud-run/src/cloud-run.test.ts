@@ -260,12 +260,27 @@ describe("cloud-run adapter", () => {
   });
 
   it("deploys a Cloud Run service and returns URL", async () => {
+    const service = {
+      name: "svc",
+      uri: "https://svc.example",
+      template: {
+        containers: [
+          {
+            image: "api",
+            env: [
+              { name: "INLINE", value: "test-inline-sentinel" },
+              { name: "REFERENCE", valueSource: { secretKeyRef: { secret: "example", version: "1" } } }
+            ]
+          }
+        ]
+      }
+    };
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const fetchMock = (async (url: string | URL | Request, init?: RequestInit) => {
       calls.push({ url: String(url), init: init ?? {} });
       if (String(url).endsWith(":wait")) return response({ name: "operations/svc", done: true, response: { uri: "https://svc.example" } });
-      if (init?.method === "GET") return response({ name: "svc", uri: "https://svc.example" });
-      return response({ name: "operations/svc", done: true });
+      if (init?.method === "GET") return response(service);
+      return response({ name: "operations/svc", done: true, response: service });
     }) as typeof fetch;
     const capsule = new Capsule({
       adapter: cloudRun({ projectId: "proj", location: "europe-west1", accessToken: "token", fetch: fetchMock }),
@@ -281,11 +296,66 @@ describe("cloud-run adapter", () => {
 
     expect(deployment.status).toBe("ready");
     expect(deployment.url).toBe("https://svc.example");
+    const status = await capsule.service.status({ id: "api" });
+    expect(JSON.stringify([deployment, status])).not.toContain("test-inline-sentinel");
+    expect(deployment.metadata?.service).toMatchObject({
+      template: { containers: [{ image: "api", env: [{ name: "INLINE" }, service.template.containers[0].env[1]] }] }
+    });
+    expect(deployment.metadata?.operation).toMatchObject({ name: "operations/svc", done: true });
     expect(deployment.receipt?.type).toBe("service.deploy");
     expect(calls[0]?.url).toContain("/projects/proj/locations/europe-west1/services?serviceId=api");
     expect(JSON.parse(String(calls[0]?.init.body))).toMatchObject({
       template: { scaling: { minInstanceCount: 0, maxInstanceCount: 3 } }
     });
+  });
+
+  it("omits provider diagnostics from failed service results and receipts", async () => {
+    const name = "projects/proj/locations/us-central1/services/api";
+    const sentinel = "synthetic-provider-diagnostic";
+    const condition = { state: "CONDITION_FAILED", reason: "REVISION_FAILED", message: `Invalid environment: ${sentinel}` };
+    const service = { name, terminalCondition: condition, conditions: [condition] };
+    const operation = { name: "operations/service", done: true, error: { code: 3, message: sentinel, details: [{ description: sentinel }] } };
+    const capsule = new Capsule({
+      adapter: cloudRun({
+        projectId: "proj",
+        location: "us-central1",
+        accessToken: "test-token",
+        fetch: async (url, init) => {
+          if (String(url).endsWith(":wait")) return response(operation);
+          if (init?.method === "GET") return response(service);
+          return response({ name: operation.name, done: false });
+        }
+      }),
+      receipts: true
+    });
+
+    const updated = await capsule.service.update({ id: "api", image: "fixture/api", env: { CONFIG: sentinel } });
+    const status = await capsule.service.status({ id: "api" });
+
+    expect(updated).toMatchObject({ status: "failed", metadata: { operation: { name: operation.name, error: { code: 3 } } } });
+    expect(updated.receipt).toMatchObject({ metadata: { operationResource: { error: { code: 3 } } } });
+    expect(status).toMatchObject({ status: "failed", metadata: { service: { terminalCondition: { reason: condition.reason } } } });
+    expect(JSON.stringify([updated, status])).not.toContain(sentinel);
+  });
+
+  it("classifies Cloud Run service HTTP failures without exposing the response body", async () => {
+    const sentinel = "synthetic-provider-rejection";
+    const capsule = new Capsule({
+      adapter: cloudRun({
+        projectId: "proj",
+        location: "us-central1",
+        accessToken: "test-token",
+        fetch: async () => response({ error: { status: "FAILED_PRECONDITION", message: sentinel, details: [{ description: sentinel }] } }, 412)
+      })
+    });
+
+    const failure = await capsule.service.deploy({ name: "api", image: "fixture/api", env: { CONFIG: sentinel } }).catch((error: unknown) => error);
+    expect(failure).toMatchObject({
+      message: "Cloud Run POST /v2/projects/proj/locations/us-central1/services failed with HTTP status 412.",
+      cause: { status: 412, providerError: { category: "validation", retryable: false, status: 412 } }
+    });
+    expect(failure).not.toHaveProperty("cause.error");
+    expect(JSON.stringify(failure)).not.toContain(sentinel);
   });
 
   it("maps Cloud Run service status to ready, deploying, and failed states", async () => {
