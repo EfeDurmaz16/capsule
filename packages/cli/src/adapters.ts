@@ -74,6 +74,13 @@ const serviceDeployProfiles = {
       return { schema: cloudRunServiceDeployConfigSchema, parse: parseCloudRunServiceDeployConfig };
     }
   },
+  kubernetes: {
+    targetOptions: ["namespace", "context", "kubeconfig"],
+    async load(): Promise<ServiceDeployProfile> {
+      const { kubernetesServiceDeployConfigSchema, parseKubernetesServiceDeployConfig } = await import("@capsule-sdk/kubernetes");
+      return { schema: kubernetesServiceDeployConfigSchema, parse: parseKubernetesServiceDeployConfig };
+    }
+  },
   "azure-container-apps": {
     targetOptions: ["subscription-id", "resource-group", "location", "environment-id"],
     async load(): Promise<ServiceDeployProfile> {

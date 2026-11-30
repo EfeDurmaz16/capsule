@@ -257,7 +257,8 @@ function smokeCliBin(fixtureDir) {
   for (const [adapter, field, required] of [
     ["cloud-run", "secretEnv", "name,image"],
     ["azure-container-apps", "ingress", "name,image"],
-    ["aws.ecs", "desiredCount", "name"]
+    ["aws.ecs", "desiredCount", "name"],
+    ["kubernetes", "visibility", "name,image,visibility,ports"]
   ]) {
     const schema = JSON.parse(run("pnpm", ["exec", "capsule", "service", "schema", "--adapter", adapter, "--json"], { cwd: fixtureDir }));
     if (schema.additionalProperties !== false || !schema.properties?.[field] || schema.required?.join(",") !== required) {
