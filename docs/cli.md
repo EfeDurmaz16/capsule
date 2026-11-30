@@ -170,6 +170,24 @@ capsule machine create --adapter fly --app-name my-app --region ams --config-fil
 
 Set `FLY_API_TOKEN` for authentication. `--app-name` overrides `FLY_APP_NAME`. The Fly API selects the region if `--region` is omitted. Use `--policy-file` and `--receipt-file` for the same policy and receipt handling as flag-based creation. The file accepts only `name` and `image`.
 
+## Create an EC2 instance from JSON
+
+Run `capsule machine schema --adapter ec2 --json` to get the schema. Save the workload as `machine.json`:
+
+```json
+{
+  "name": "api",
+  "image": "ami-0123456789abcdef0",
+  "size": "t3.micro"
+}
+```
+
+```sh
+capsule machine create --adapter ec2 --region us-east-2 --config-file machine.json
+```
+
+Use an AMI available in the selected AWS region. The AWS SDK resolves credentials as it does for flag-based creation. Set the target region with `--region`, and optionally set `--subnet-id` and repeat `--security-group` for network selection. Use `--policy-file` and `--receipt-file` for the same policy and receipt handling as flag-based creation. The file accepts only `name`, `image` (AMI ID), and `size` (instance type). The qualified adapter name `aws.ec2` also works.
+
 ## Run a Docker sandbox from JSON
 
 Run `capsule sandbox schema --adapter docker --json` to get the schema without Docker or a project config. Save this as `sandbox.json` and use a local Docker Engine. The image needs `sh` to start the sandbox's holding process.

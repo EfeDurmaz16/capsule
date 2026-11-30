@@ -3061,8 +3061,8 @@ export async function main(argv: string[]): Promise<void> {
     return;
   }
   if (line.command === "machine" && line.rest[0] === "schema") {
-    const { flyMachineCreateConfigSchema } = await import("./fly-machine-create-config.js");
-    printJson(flyMachineCreateConfigSchema);
+    const { machineCreateConfigProfile } = await import("./machine-create-config.js");
+    printJson(machineCreateConfigProfile(line.adapter!).schema);
     return;
   }
   if (line.command === "edge" && isEdgeSchema(line.name, line.positionals?.[0])) {
@@ -3444,8 +3444,9 @@ export async function main(argv: string[]): Promise<void> {
         throw usageError("machine requires --adapter ec2 or --adapter fly.", "missing_value");
       }
       if (parsed.configFile !== undefined) {
-        const { parseFlyMachineCreateConfig } = await import("./fly-machine-create-config.js");
-        const spec = await readOperationConfig(parsed.configFile, "Fly machine create config", parseFlyMachineCreateConfig);
+        const { machineCreateConfigProfile } = await import("./machine-create-config.js");
+        const { schema, parse } = machineCreateConfigProfile(parsed.adapter);
+        const spec = await readOperationConfig(parsed.configFile, schema.title, parse);
         const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
         printJson(await capsule.machine.create({ ...spec, region: parsed.region }));
         return;

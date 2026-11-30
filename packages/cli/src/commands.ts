@@ -235,11 +235,15 @@ export const commandSpecs: Record<string, CommandSpec> = {
   },
   machine: {
     summary: "Create a provider machine",
-    usage: ["machine --adapter ec2|fly --name <name> [options]", "machine create --adapter fly --config-file <file> [options]", "machine schema --adapter fly"],
+    usage: [
+      "machine --adapter ec2|fly --name <name> [options]",
+      "machine create --adapter ec2|fly --config-file <file> [options]",
+      "machine schema --adapter ec2|fly"
+    ],
     options: [...executionOptions, "name", "config-file"],
     actions: {
       create: { summary: "Create a machine (default)" },
-      schema: { summary: "Print the Fly machine create configuration JSON Schema", options: ["adapter"] }
+      schema: { summary: "Print the machine create configuration JSON Schema", options: ["adapter"] }
     },
     defaultAction: "create",
     examples: ["machine --adapter fly --app-name my-app --name dev --image <image>"]
@@ -543,12 +547,13 @@ export function parseCommandLine(argv: string[]): ParsedLine {
     throw usageError(`capsule ${commandPath.join(" ")} does not take --${notHereForAction}.`, "unknown_option", { hint: helpHint(commandPath) });
   }
   if (parsed.command === "machine" && (action === "schema" || target.configFile !== undefined)) {
-    if (target.adapter !== "fly") throw usageError("Select --adapter fly for machine schema or --config-file.");
+    if (target.adapter !== "ec2" && target.adapter !== "fly") throw usageError("Select --adapter ec2 or fly for machine schema or --config-file.");
     if (target.configFile !== undefined) {
-      const allowed = ["adapter", "config-file", "app-name", "region", "policy-file", "receipt-file"];
+      const targets = ["config-file", "region", ...(target.adapter === "ec2" ? ["subnet-id", "security-group"] : ["app-name"])];
+      const allowed = ["adapter", "policy-file", "receipt-file", ...targets];
       const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
       if (unsupported) throw usageError(`--config-file cannot be combined with --${unsupported}.`);
-      rejectBlankConfigTarget(["config-file", "app-name", "region"], target);
+      rejectBlankConfigTarget(targets, target);
     }
   }
   if (parsed.command === "edge" && (edgeSchema || target.configFile !== undefined)) {

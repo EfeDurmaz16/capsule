@@ -270,6 +270,14 @@ function smokeCliBin(fixtureDir) {
   ) {
     throw new Error("Packed capsule CLI did not expose the Neon branch create schema.");
   }
+  const ec2 = JSON.parse(run("pnpm", ["exec", "capsule", "machine", "schema", "--adapter", "aws.ec2", "--json"], { cwd: fixtureDir }));
+  if (
+    ec2.additionalProperties !== false ||
+    ec2.required?.join(",") !== "name,image,size" ||
+    Object.keys(ec2.properties ?? {}).join(",") !== "name,image,size"
+  ) {
+    throw new Error("Packed capsule CLI did not expose the EC2 machine create schema.");
+  }
   const fly = JSON.parse(run("pnpm", ["exec", "capsule", "machine", "schema", "--adapter", "fly", "--json"], { cwd: fixtureDir }));
   if (fly.additionalProperties !== false || fly.required?.join(",") !== "name,image" || Object.keys(fly.properties ?? {}).join(",") !== "name,image") {
     throw new Error("Packed capsule CLI did not expose the Fly machine create schema.");
