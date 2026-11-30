@@ -42,6 +42,12 @@ Caveat: local Docker is not safe for hostile untrusted code by default. `network
 
 Time limits: `sandbox.exec` `timeoutMs` and `bounds.deadlineMs` both kill the local docker CLI when they expire, and exec then throws `UnknownOutcomeError` with the output captured so far. Only the client stops; the process may keep running inside the container, so reconcile it (or destroy the sandbox) before retrying. `job.run` is bounded by `timeoutMs` alone and removes its container on timeout.
 
+Request cancellation: pass your web framework's request `AbortSignal` to `box.exec({ command, signal })`. See [the request-owned sandbox example](../examples/sandbox-docker/src/run-request.ts) for a helper that skips an already-aborted request and awaits `box.destroy()` in `finally`, even if the request has disconnected. Use this pattern with a sandbox dedicated to that request. If the request aborts during creation and creation succeeds, the helper skips exec and destroys the sandbox.
+
+An in-flight abort stops the local Docker client. Capsule reports `UnknownOutcomeError` with the sandbox ID because the command may still be running. Cleanup has its own timeout and inherits no request signal. The signal applies only while waiting for the command response. Adapter support must be explicit, and Docker is the first adapter to opt in.
+
+The [Effect v4 backend example](../examples/effect-docker/README.md) uses the same SDK operations and waits for cleanup in an Effect finalizer.
+
 ## E2B
 
 Status badges: [credentials: E2B_API_KEY] [cost risk: cloud sandbox runtime] [capabilities: sandbox native] [cleanup: sandbox.destroy]
