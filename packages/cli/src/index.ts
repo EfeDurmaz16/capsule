@@ -2957,6 +2957,16 @@ async function readOperationConfig<T>(path: string, label: string, parseConfig: 
   }
 }
 
+async function sandboxConfigProfile(adapter: string | undefined) {
+  if (adapter === "e2b") {
+    const { e2bSandboxConfigSchema, parseE2BSandboxConfig } = await import("@capsule-sdk/e2b");
+    return { schema: e2bSandboxConfigSchema, parse: parseE2BSandboxConfig };
+  }
+  const { dockerSandboxConfigSchema, parseDockerSandboxConfig } = await import("@capsule-sdk/docker");
+  const schema = adapter === "daytona" ? { ...dockerSandboxConfigSchema, title: "Daytona one-shot sandbox config" } : dockerSandboxConfigSchema;
+  return { schema, parse: parseDockerSandboxConfig };
+}
+
 export function cliVersion(): string {
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
   return pkg.version;
@@ -2984,9 +2994,7 @@ export async function main(argv: string[]): Promise<void> {
     return;
   }
   if (line.command === "sandbox" && line.rest[0] === "schema") {
-    const schema =
-      line.adapter === "e2b" ? (await import("@capsule-sdk/e2b")).e2bSandboxConfigSchema : (await import("@capsule-sdk/docker")).dockerSandboxConfigSchema;
-    printJson(schema);
+    printJson((await sandboxConfigProfile(line.adapter)).schema);
     return;
   }
   if (line.command === "job" && line.rest[0] === "schema") {
@@ -3421,9 +3429,7 @@ export async function main(argv: string[]): Promise<void> {
           : await readOperationConfig<DockerSandboxConfig | E2BSandboxConfig>(
               parsed.configFile,
               "Sandbox config",
-              parsed.adapter === "e2b"
-                ? (await import("@capsule-sdk/e2b")).parseE2BSandboxConfig
-                : (await import("@capsule-sdk/docker")).parseDockerSandboxConfig
+              (await sandboxConfigProfile(parsed.adapter)).parse
             );
       const spec = "template" in config ? { image: config.template, timeoutMs: config.timeoutMs } : { image: config.image };
       const { command: program } = config;

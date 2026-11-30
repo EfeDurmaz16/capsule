@@ -210,6 +210,23 @@ capsule sandbox --adapter e2b --config-file sandbox.json --json
 
 Use `--policy-file` to apply a Capsule policy and `--receipt-file` to save the receipt. Credentials and network settings belong to the provider environment and Capsule policy respectively. [E2B sandbox API](https://github.com/e2b-dev/e2b/blob/main/spec/openapi.yml)
 
+## Run a Daytona sandbox from JSON
+
+Run `capsule sandbox schema --adapter daytona --json` to get the schema without Daytona credentials or a project config. Save this as `sandbox.json` and set `DAYTONA_API_KEY` in the environment before running it.
+
+```json
+{
+  "image": "node:22",
+  "command": ["node", "-e", "console.log(process.argv[1])", "--", "hello from Daytona"]
+}
+```
+
+```sh
+capsule sandbox --adapter daytona --config-file sandbox.json --json
+```
+
+Daytona builds a sandbox from the image. Capsule preserves literal arguments, returns the command's exit code, and attempts to destroy the sandbox after execution. Use either the config file or the existing `--image` flag and command after `--`. Use `--policy-file` for network policy and `--receipt-file` to save the receipt. [Daytona sandbox creation](https://www.daytona.io/docs/en/typescript-sdk/daytona/) · [Daytona command execution](https://www.daytona.io/docs/en/typescript-sdk/process/)
+
 ## Submit a Kubernetes Job from JSON
 
 Run `capsule job schema --adapter kubernetes --json` to get the Job schema without a kubeconfig or provider credentials. Save this as `job.json`.
