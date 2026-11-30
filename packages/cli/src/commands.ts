@@ -223,11 +223,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
   },
   machine: {
     summary: "Create a provider machine",
-    usage: [
-      "machine --adapter ec2|fly --name <name> [options]",
-      "machine create --adapter fly --config-file <file> [options]",
-      "machine schema --adapter fly"
-    ],
+    usage: ["machine --adapter ec2|fly --name <name> [options]", "machine create --adapter fly --config-file <file> [options]", "machine schema --adapter fly"],
     options: [...executionOptions, "name", "config-file"],
     actions: {
       create: { summary: "Create a machine (default)" },
