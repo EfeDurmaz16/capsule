@@ -1,4 +1,5 @@
-import { CommandExitError, Sandbox as E2BSandbox } from "e2b";
+import manifest from "../package.json" with { type: "json" };
+import { CommandExitError, Sandbox as E2BSandbox, type ConnectionOpts } from "e2b";
 import {
   AdapterExecutionError,
   CleanupFailureError,
@@ -67,8 +68,9 @@ interface E2BSandboxClass {
   create(template: string, options?: Record<string, unknown>): Promise<E2BSandboxInstance>;
 }
 
-export interface E2BAdapterOptions {
-  apiKey?: string;
+export interface E2BAdapterOptions extends Pick<ConnectionOpts, "apiKey" | "apiUrl" | "sandboxUrl"> {
+  /** Account token forwarded by older E2B SDK versions. */
+  accessToken?: string;
   defaultTemplate?: string;
   defaultCwd?: string;
   secure?: boolean;
@@ -86,7 +88,7 @@ type CleanupAwareError = Error & { cleanup?: E2BSandboxCleanupMetadata };
 
 const provider = "e2b";
 const adapter = "e2b";
-const adapterVersion = "0.1.1";
+const adapterVersion = manifest.version;
 
 export const e2bCapabilities: CapabilityMap = {
   sandbox: {
@@ -192,6 +194,9 @@ function policyNotes(context: AdapterContext): string[] {
 function createOptions(spec: CreateSandboxSpec, context: AdapterContext, options: E2BAdapterOptions): Record<string, unknown> {
   return {
     apiKey: options.apiKey,
+    accessToken: options.accessToken,
+    apiUrl: options.apiUrl,
+    sandboxUrl: options.sandboxUrl,
     envs: spec.env,
     timeoutMs: spec.timeoutMs,
     secure: options.secure,

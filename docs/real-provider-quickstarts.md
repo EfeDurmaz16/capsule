@@ -353,6 +353,8 @@ const job = await capsule.job.run({
 console.log(job.status, job.receipt);
 ```
 
+Every port in a Kubernetes Service must have the same visibility. Omitted visibility is private. Use separate Services for public and private workloads.
+
 Credentials: Kubernetes client configuration, usually `KUBECONFIG`, in-cluster config, or default kubeconfig discovery.
 
 Cleanup: `capsule.service.delete(...)` deletes the Deployment and the Service independently, treats a 404 as already absent, and reports `deleted` only after a read shows the objects are gone. If they are still terminating after `operationDeadlineMs` (default 120000, polled every `operationPollIntervalMs`, default 1000) it throws `PendingOperationError`. SDK limit for every deadline (`operationDeadlineMs` and the log capture `bounds.deadlineMs`): `@kubernetes/client-node` applies authentication before the request carries the deadline's signal, so a kubeconfig exec credential plugin (`aws eks get-token`, the GKE auth plugin) that hangs cannot be cancelled and its process may outlive the deadline. Capsule stops waiting at the deadline and sends no request once it has passed, even when the plugin answers later. Delete Jobs and Pods with Kubernetes tooling. `job.run` returns status `running` with no result until a terminal status is read.
