@@ -239,7 +239,7 @@ export const commandSpecs: Record<string, CommandSpec> = {
     options: [...executionOptions, "name", "config-file"],
     actions: {
       create: { summary: "Create a machine (default)" },
-      schema: { summary: "Print the Fly machine create configuration JSON Schema" }
+      schema: { summary: "Print the Fly machine create configuration JSON Schema", options: ["adapter"] }
     },
     defaultAction: "create",
     examples: ["machine --adapter fly --app-name my-app --name dev --image <image>"]
