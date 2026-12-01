@@ -18,6 +18,15 @@ One TypeScript layer for running code across cloud runtimes: sandboxes, jobs, se
 
 Capsule does not pretend these providers are the same. Adapters declare a support level for every operation (`native`, `emulated`, `experimental`, `unsupported`), and anything a provider cannot do fails loudly with a typed error instead of being faked.
 
+## Providers
+
+* **Sandboxes** include [Docker](packages/docker), [E2B](packages/e2b), [Daytona](packages/daytona), and [Modal](packages/modal).
+* **Jobs and services** include [Cloud Run](packages/cloud-run), [Kubernetes](packages/kubernetes), [Amazon ECS on Fargate](packages/ecs), and [Azure Container Apps](packages/azure). [AWS Lambda](packages/lambda) supports jobs.
+* **Machines** include [Amazon EC2](packages/ec2), [Google Compute Engine](packages/gce), and [Fly Machines](packages/fly). Fly also supports jobs.
+* **Deployments** include [Cloudflare Workers](packages/cloudflare) and [Vercel](packages/vercel). [Neon](packages/neon) supports database branches.
+
+[Vercel Sandbox](docs/bridge-protocol.md#vercel-sandbox) is available through the Fabric bridge. Check the [capability matrix](#provider-matrix) and [verification status](#verification-status) for details.
+
 ## Why Capsule
 
 - **Capability negotiation.** `capsule.supports("edge.rollback")` and `capsule.supportLevel("database.branchCreate")` tell you before you call whether an operation is native, emulated, experimental, or unsupported on the chosen provider.
