@@ -76,10 +76,23 @@ import {
   type PreviewResourceKind,
   type PreviewResourceRecord
 } from "@capsule-sdk/preview";
+import type { CloudRunServiceProviderOptions } from "@capsule-sdk/cloud-run";
+import type { DockerSandboxConfig } from "@capsule-sdk/docker";
+import type { E2BSandboxConfig } from "@capsule-sdk/e2b";
 import { presetCatalog, type PresetCatalogEntry } from "@capsule-sdk/presets";
 import { jsonlReceiptStore } from "@capsule-sdk/store-jsonl";
-import { dockerAvailableLazy, isProviderAdapterName, loadProviderAdapter, providerAdapterNames } from "./adapters.js";
-import { commandSpecs, globalOptionSpecs, helpText, optionSpecs, parseCommandLine } from "./commands.js";
+import {
+  canonicalAdapterName,
+  cliAdapterAliases,
+  cloudAdapterTargets,
+  dockerAvailableLazy,
+  isProviderAdapterName,
+  loadProviderAdapter,
+  providerAdapterNames,
+  serviceDeployProfile,
+  serviceDeployProfileAdapters
+} from "./adapters.js";
+import { commandSpecs, globalOptionSpecs, helpText, isEdgeSchema, optionSpecs, parseCommandLine } from "./commands.js";
 import {
   CliError,
   confirm,
@@ -94,6 +107,22 @@ import {
   type Modes
 } from "./contract.js";
 import { emulationCatalog, emulationModes, isEmulationProvider } from "./emulate-catalog.js";
+
+function cloudRunSecretEnvironment(values: string[] | undefined): CloudRunServiceProviderOptions | undefined {
+  if (!values?.length) return undefined;
+  const references = new Map<string, { secret: string; version: string }>();
+  for (const value of values) {
+    const assignment = value.indexOf("=");
+    const separator = value.lastIndexOf(":");
+    if (assignment <= 0 || separator <= assignment + 1 || separator === value.length - 1) {
+      throw usageError("--secret-env expects NAME=SECRET:VERSION, with a Secret Manager identifier and version.", "invalid_arguments");
+    }
+    const name = value.slice(0, assignment);
+    if (references.has(name)) throw usageError("--secret-env cannot repeat an environment name.", "invalid_arguments");
+    references.set(name, { secret: value.slice(assignment + 1, separator), version: value.slice(separator + 1) });
+  }
+  return { secretEnv: Object.fromEntries(references) };
+}
 
 interface ParsedArgs {
   command?: string;
@@ -125,6 +154,7 @@ interface ParsedArgs {
   workersDevSubdomain?: string;
   zoneId?: string;
   routes?: string[];
+  secretEnv?: string[];
   projectId?: string;
   location?: string;
   mode?: string;
@@ -562,8 +592,8 @@ const credentialRequirements: CredentialRequirement[] = [
   { provider: "vercel", requiredAll: ["VERCEL_TOKEN"], notes: ["VERCEL_TEAM_ID or slug-style scoping is optional."] },
   {
     provider: "cloud-run",
-    requiredAny: ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_APPLICATION_CREDENTIALS_JSON", "GOOGLE_OAUTH_ACCESS_TOKEN"],
-    notes: ["Cloud Run uses Google ADC; an already-authenticated gcloud environment can also satisfy credentials at runtime."]
+    requiredAny: ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_OAUTH_ACCESS_TOKEN"],
+    notes: ["Cloud Run can also use Application Default Credentials from gcloud auth application-default login or an attached service account."]
   },
   {
     provider: "kubernetes",
@@ -588,6 +618,8 @@ const completionCommands = Object.keys(commandSpecs);
 const completionOptions = [...Object.keys(optionSpecs), ...Object.keys(globalOptionSpecs)].sort().map((name) => `--${name}`);
 
 const completionProviders = [...comparableProviders, ...Object.keys(mockAdapterFactories)].sort();
+const completionAdapters = [...completionProviders, ...cliAdapterAliases].sort();
+const completionComparableProviders = [...comparableProviders, ...cliAdapterAliases].sort();
 const completionRecipes = ["sandbox", "agent-code-execution", "preview-web-db", "edge-web", "service-api", "machine"] as const;
 const completionShells = ["bash", "zsh", "fish"] as const;
 
@@ -1454,7 +1486,7 @@ const previewAdapterOptionKeys = new Set<keyof ParsedArgs>([
 ]);
 
 function parsedArgsFromPreviewAdapterConfig(adapter: string, options: Record<string, unknown> | undefined): ParsedArgs {
-  const parsed: ParsedArgs = { adapter, adapterSource: "preview", rest: [] };
+  const parsed: ParsedArgs = { adapter: canonicalAdapterName(adapter), adapterSource: "preview", rest: [] };
   for (const [key, value] of Object.entries(options ?? {})) {
     if (!previewAdapterOptionKeys.has(key as keyof ParsedArgs)) {
       throw invalidConfig(`Unsupported preview adapter option "${key}" for ${adapter}.`);
@@ -1885,6 +1917,8 @@ async function createPreviewDestroyReport(parsed: ParsedArgs, beforeCleanup: (co
 
 // Async because provider adapters are loaded on demand (see adapters.ts).
 export async function compareProviderCapabilities(leftProvider: string, rightProvider: string): Promise<ProviderCapabilityComparison> {
+  leftProvider = canonicalAdapterName(leftProvider);
+  rightProvider = canonicalAdapterName(rightProvider);
   assertComparableProvider(leftProvider);
   assertComparableProvider(rightProvider);
   const leftCapabilities = (await createCapsuleForCapabilityInspection(leftProvider)).capabilities();
@@ -1932,6 +1966,8 @@ function isShellCompletionTarget(value: string | undefined): value is ShellCompl
 export function createShellCompletionScript(shell: ShellCompletionTarget): string {
   const commands = completionWordList(completionCommands);
   const providers = completionWordList(completionProviders);
+  const adapters = completionWordList(completionAdapters);
+  const comparable = completionWordList(completionComparableProviders);
   const emulateProviders = completionWordList(emulationCatalog().providers.map(({ provider }) => provider));
   const modes = completionWordList(Object.keys(emulationModes));
   const recipes = completionWordList(completionRecipes);
@@ -1941,12 +1977,14 @@ export function createShellCompletionScript(shell: ShellCompletionTarget): strin
   if (shell === "bash") {
     return `# capsule bash completion
 _capsule_completions() {
-  local cur prev commands providers recipes shells flags word
+  local cur prev commands providers adapters comparable recipes shells flags word
   COMPREPLY=()
   cur="\${COMP_WORDS[COMP_CWORD]}"
   prev="\${COMP_WORDS[COMP_CWORD-1]}"
   commands="${commands}"
   providers="${providers}"
+  adapters="${adapters}"
+  comparable="${comparable}"
   recipes="${recipes}"
   shells="${shells}"
   flags="${flags}"
@@ -1963,7 +2001,15 @@ _capsule_completions() {
   done
 
   case "$prev" in
-    --adapter|--provider|--left|--right)
+    --adapter)
+      COMPREPLY=( $(compgen -W "$adapters" -- "$cur") )
+      return
+      ;;
+    --left|--right)
+      COMPREPLY=( $(compgen -W "$comparable" -- "$cur") )
+      return
+      ;;
+    --provider)
       COMPREPLY=( $(compgen -W "$providers" -- "$cur") )
       return
       ;;
@@ -1990,10 +2036,12 @@ complete -F _capsule_completions capsule`;
     return `#compdef capsule
 
 _capsule() {
-  local -a commands providers recipes shells flags modes
+  local -a commands providers adapters comparable recipes shells flags modes
   local word
   commands=(${commands})
   providers=(${providers})
+  adapters=(${adapters})
+  comparable=(${comparable})
   for word in "\${words[@]:1}"; do
     [[ "$word" == -* ]] && continue
     if [[ "$word" == emulate ]]; then
@@ -2016,7 +2064,9 @@ _capsule() {
       ;;
     arg)
       case \${words[CURRENT-1]} in
-        --adapter|--provider|--left|--right) _describe 'provider' providers ;;
+        --adapter) _describe 'adapter' adapters ;;
+        --left|--right) _describe 'provider' comparable ;;
+        --provider) _describe 'provider' providers ;;
         --mode) _describe 'mode' modes ;;
         --recipe) _describe 'recipe' recipes ;;
         completion) _describe 'shell' shells ;;
@@ -2032,12 +2082,12 @@ _capsule "$@"`;
     "# capsule fish completion",
     "complete -c capsule -f",
     ...completionCommands.map((command) => `complete -c capsule -n "__fish_use_subcommand" -a "${command}"`),
-    `complete -c capsule -l adapter -xa "${providers}"`,
+    `complete -c capsule -l adapter -xa "${adapters}"`,
     `complete -c capsule -n "not __fish_seen_subcommand_from emulate" -l provider -xa "${providers}"`,
     `complete -c capsule -n "__fish_seen_subcommand_from emulate" -l provider -xa "${emulateProviders}"`,
     `complete -c capsule -n "__fish_seen_subcommand_from emulate; and __fish_seen_subcommand_from run" -l mode -xa "${modes}"`,
-    `complete -c capsule -l left -xa "${providers}"`,
-    `complete -c capsule -l right -xa "${providers}"`,
+    `complete -c capsule -l left -xa "${comparable}"`,
+    `complete -c capsule -l right -xa "${comparable}"`,
     `complete -c capsule -l recipe -xa "${recipes}"`,
     `complete -c capsule -n "__fish_seen_subcommand_from completion" -a "${shells}"`,
     ...completionOptions
@@ -2711,7 +2761,7 @@ async function createCapsuleForCapabilityInspection(provider: string): Promise<C
 
 function assertComparableProvider(provider: string): void {
   if (!(comparableProviders as readonly string[]).includes(provider)) {
-    throw usageError(`Unknown provider "${provider}". Comparable providers: ${comparableProviders.join(", ")}`);
+    throw usageError(`Unknown provider "${provider}". Comparable providers: ${completionComparableProviders.join(", ")}`);
   }
 }
 
@@ -2733,7 +2783,7 @@ export function applyCapsuleConfig(parsed: ParsedArgs, config: CapsuleConfigFile
   assertCapsuleConfigShape(config);
   const resolved: ParsedArgs = { ...parsed };
   if (resolved.adapter === undefined && typeof config.adapter === "string") {
-    resolved.adapter = config.adapter;
+    resolved.adapter = canonicalAdapterName(config.adapter);
     resolved.adapterSource = "config";
   }
   if (resolved.policyFile === undefined && typeof config.policyFile === "string") {
@@ -2802,7 +2852,7 @@ function resolveExecutionAdapterName(parsed: ParsedArgs): string {
   if (!executionAdapterNames().includes(parsed.adapter)) {
     const shown = parsed.adapter.length > 64 ? `${parsed.adapter.slice(0, 64)}...` : parsed.adapter;
     throw usageError(
-      `Unknown adapter ${JSON.stringify(shown)} (from ${adapterSelectionSourceLabels[parsed.adapterSource ?? "flag"]}). Valid adapters: ${executionAdapterNames().join(", ")}.`,
+      `Unknown adapter ${JSON.stringify(shown)} (from ${adapterSelectionSourceLabels[parsed.adapterSource ?? "flag"]}). Valid adapters: ${completionAdapters.join(", ")}.`,
       "unknown_adapter"
     );
   }
@@ -2910,6 +2960,41 @@ function requireCapability(capsule: Capsule, adapter: string | undefined, path: 
   }
 }
 
+async function requireServiceDeployProfile(adapter: string | undefined) {
+  const profile = serviceDeployProfile(adapter);
+  if (profile) return profile.load();
+  throw usageError(`Select a deploy configuration adapter with --adapter. Supported adapters: ${serviceDeployProfileAdapters.join(", ")}.`);
+}
+
+async function readOperationConfig<T>(path: string, label: string, parseConfig: (value: unknown) => T): Promise<T> {
+  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
+    throw invalidConfig(`Could not read ${label} (${error.code ?? "read failed"}).`);
+  });
+  let config: unknown;
+  try {
+    config = JSON.parse(text);
+  } catch {
+    throw invalidConfig(`${label} is not valid JSON.`);
+  }
+  try {
+    return parseConfig(config);
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    throw invalidConfig(error.message);
+  }
+}
+
+async function sandboxConfigProfile(adapter: string | undefined) {
+  if (adapter === "e2b") {
+    const { e2bSandboxConfigSchema, parseE2BSandboxConfig } = await import("@capsule-sdk/e2b");
+    return { schema: e2bSandboxConfigSchema, parse: parseE2BSandboxConfig };
+  }
+  const { dockerSandboxConfigSchema, parseDockerSandboxConfig } = await import("@capsule-sdk/docker");
+  const provider = adapter === "daytona" ? "Daytona" : adapter === "modal" ? "Modal" : undefined;
+  const schema = provider ? { ...dockerSandboxConfigSchema, title: `${provider} one-shot sandbox config` } : dockerSandboxConfigSchema;
+  return { schema, parse: parseDockerSandboxConfig };
+}
+
 async function runEmulateCommand(parsed: ParsedArgs): Promise<void> {
   const provider = parsed.provider;
   if (provider !== undefined && !isEmulationProvider(provider)) {
@@ -2971,6 +3056,49 @@ export async function main(argv: string[]): Promise<void> {
     console.log(helpText(topic === "help" ? undefined : topic));
     return;
   }
+  if (line.command === "service" && line.rest[0] === "schema") {
+    printJson((await requireServiceDeployProfile(line.adapter)).schema);
+    return;
+  }
+  if (line.command === "sandbox" && line.rest[0] === "schema") {
+    printJson((await sandboxConfigProfile(line.adapter)).schema);
+    return;
+  }
+  if (line.command === "job" && line.rest[0] === "schema") {
+    const schema =
+      line.adapter === "lambda"
+        ? (await import("./lambda-job-config.js")).lambdaJobConfigSchema
+        : (await import("@capsule-sdk/kubernetes")).kubernetesJobConfigSchema;
+    printJson(schema);
+    return;
+  }
+  if (line.command === "machine" && line.rest[0] === "schema") {
+    const { machineCreateConfigProfile } = await import("./machine-create-config.js");
+    printJson(machineCreateConfigProfile(line.adapter!).schema);
+    return;
+  }
+  if (line.command === "edge" && isEdgeSchema(line.name, line.positionals?.[0])) {
+    const { edgeDeployConfigProfile } = await import("./edge-deploy-config.js");
+    printJson(edgeDeployConfigProfile(line.adapter === "cloudflare" ? "cloudflare" : "vercel").schema);
+    return;
+  }
+  if (line.command === "neon" && line.rest[0] === "schema") {
+    selectNeonCommandAdapter(line);
+    const { neonBranchCreateConfigSchema } = await import("./neon-branch-config.js");
+    printJson(neonBranchCreateConfigSchema);
+    return;
+  }
+  if (line.command === "adapter" && line.rest[0] === "namespaces") {
+    printReport(
+      line,
+      { targets: cloudAdapterTargets },
+      formatTable(
+        ["Target", "CLI name", "SDK package"],
+        cloudAdapterTargets.map(({ target, adapter, sdkPackage, cli }) => [target, cli ? adapter : "SDK only", sdkPackage])
+      )
+    );
+    return;
+  }
   if (line.command === "emulate") {
     await runEmulateCommand(line);
     return;
@@ -2983,6 +3111,12 @@ export async function main(argv: string[]): Promise<void> {
     return undefined;
   });
   const parsed = applyCapsuleConfig(line, config);
+  if (parsed.adapter !== undefined) {
+    const sdkTarget = cloudAdapterTargets.find((entry) => !entry.cli && entry.target === parsed.adapter);
+    if (sdkTarget) {
+      throw usageError(`Adapter "${sdkTarget.target}" is SDK-only. Use ${sdkTarget.sdkPackage}.`, "unknown_adapter");
+    }
+  }
   const command = ["capsule", ...argv];
 
   switch (parsed.command) {
@@ -2995,17 +3129,23 @@ export async function main(argv: string[]): Promise<void> {
       return;
     }
     case "neon": {
+      let spec: CreateDatabaseBranchSpec | undefined;
+      if (parsed.configFile !== undefined) {
+        const { parseNeonBranchCreateConfig } = await import("./neon-branch-config.js");
+        spec = await readOperationConfig(parsed.configFile, "Neon branch create config", parseNeonBranchCreateConfig);
+      }
       const capsule = await createCapsule(selectNeonCommandAdapter(parsed), await loadEffectivePolicy(parsed));
       const action = parsed.rest[0];
-      const project = parsed.project;
+      const project = spec?.project ?? parsed.project;
       if (!project) {
         throw usageError("Missing --project.", "missing_value");
       }
       if (action === "branch-create") {
-        if (!parsed.name) {
+        const name = spec?.name ?? parsed.name;
+        if (!name) {
           throw usageError("Missing --name.", "missing_value");
         }
-        const branch = await capsule.database.branch.create({ project, name: parsed.name, parent: parsed.parent });
+        const branch = await capsule.database.branch.create(spec ?? { project, name, parent: parsed.parent });
         printJson({ ...branch, connectionString: branch.connectionString ? "[REDACTED]" : undefined });
         return;
       }
@@ -3146,7 +3286,7 @@ export async function main(argv: string[]): Promise<void> {
     case "adapter": {
       const action = parsed.rest[0];
       if (action !== "scaffold") {
-        throw usageError("Unknown adapter command. Use scaffold.", "unknown_command");
+        throw usageError("Unknown adapter command. Use namespaces or scaffold.", "unknown_command");
       }
       const provider = parsed.rest[1] ?? parsed.provider ?? parsed.name;
       if (!provider) {
@@ -3214,20 +3354,20 @@ export async function main(argv: string[]): Promise<void> {
       if (parsed.adapter !== "cloudflare" && parsed.adapter !== "vercel") {
         throw usageError("edge requires --adapter cloudflare or --adapter vercel.", "missing_value");
       }
+      let spec: DeployEdgeSpec | undefined;
+      if (parsed.configFile !== undefined) {
+        const { edgeDeployConfigProfile } = await import("./edge-deploy-config.js");
+        const profile = edgeDeployConfigProfile(parsed.adapter);
+        spec = await readOperationConfig(parsed.configFile, profile.title, profile.parse);
+      }
       const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
-      if (!parsed.name) {
-        throw usageError("Missing --name.", "missing_value");
+      if (!spec) {
+        if (!parsed.name) throw usageError("Missing --name.", "missing_value");
+        const sourcePath = parsed.rest[0];
+        if (!sourcePath) throw usageError("Missing Worker module path.", "missing_value");
+        spec = { name: parsed.name, source: { path: sourcePath, entrypoint: parsed.entrypoint }, routes: parsed.routes };
       }
-      const sourcePath = parsed.rest[0];
-      if (!sourcePath) {
-        throw usageError("Missing Worker module path.", "missing_value");
-      }
-      const deployment = await capsule.edge.deploy({
-        name: parsed.name,
-        runtime: "workers",
-        source: { path: sourcePath, entrypoint: parsed.entrypoint },
-        routes: parsed.routes
-      });
+      const deployment = await capsule.edge.deploy({ ...spec, runtime: "workers" });
       printJson(deployment);
       return;
     }
@@ -3243,19 +3383,21 @@ export async function main(argv: string[]): Promise<void> {
         printJson(action === "status" ? await capsule.job.status({ id }) : await capsule.job.cancel({ id, reason: parsed.reason }));
         return;
       }
-      if (!parsed.image) {
-        throw usageError("Missing --image.", "missing_value");
+      let spec: RunJobSpec;
+      if (parsed.configFile !== undefined && parsed.adapter === "lambda") {
+        const { parseLambdaJobConfig } = await import("./lambda-job-config.js");
+        spec = await readOperationConfig(parsed.configFile, "Lambda invocation config", parseLambdaJobConfig);
+      } else if (parsed.configFile !== undefined) {
+        const { parseKubernetesJobConfig } = await import("@capsule-sdk/kubernetes");
+        spec = await readOperationConfig(parsed.configFile, "Kubernetes Job config", parseKubernetesJobConfig);
+      } else {
+        if (!parsed.image) throw usageError("Missing --image.", "missing_value");
+        spec = { name: parsed.name, image: parsed.image, command: parsed.passthrough?.length ? parsed.passthrough : undefined };
       }
-      const image = parsed.image;
-      const jobCommand = parsed.passthrough ?? [];
       // The same operation as `capsule run`: a lease and owner labels, so a killed run is found by gc.
       await withOwnedCapsule(parsed, async (capsule) => {
         requireCapability(capsule, parsed.adapter, "job.run");
-        const run = await capsule.job.run({
-          name: parsed.name,
-          image,
-          command: jobCommand.length > 0 ? jobCommand : undefined
-        });
+        const run = await capsule.job.run(spec);
         printJson(run);
       });
       return;
@@ -3265,6 +3407,18 @@ export async function main(argv: string[]): Promise<void> {
       if (parsed.adapter !== "cloud-run" && parsed.adapter !== "kubernetes" && parsed.adapter !== "ecs" && parsed.adapter !== "azure-container-apps") {
         throw usageError("service requires --adapter cloud-run, kubernetes, ecs, or azure-container-apps.", "missing_value");
       }
+      if (parsed.configFile !== undefined) {
+        const profile = await requireServiceDeployProfile(parsed.adapter);
+        const spec = await readOperationConfig(parsed.configFile, "Service deployment config", profile.parse);
+        const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
+        requireCapability(capsule, parsed.adapter, "service.deploy");
+        printJson(await capsule.service.deploy(spec));
+        return;
+      }
+      if (parsed.secretEnv && (action !== "deploy" || parsed.adapter !== "cloud-run")) {
+        throw usageError("--secret-env requires service deploy --adapter cloud-run.", "invalid_arguments");
+      }
+      const providerOptions = cloudRunSecretEnvironment(parsed.secretEnv);
       const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
       if (action === "status") {
         const id = parsed.id ?? parsed.name ?? parsed.rest[1];
@@ -3295,7 +3449,8 @@ export async function main(argv: string[]): Promise<void> {
       const deployment = await capsule.service.deploy({
         name: parsed.name,
         image: parsed.image,
-        ports: parsed.port ? [{ port: parsed.port, protocol: "http" }] : undefined
+        ports: parsed.port ? [{ port: parsed.port, protocol: "http" }] : undefined,
+        providerOptions
       });
       printJson(deployment);
       return;
@@ -3303,6 +3458,14 @@ export async function main(argv: string[]): Promise<void> {
     case "machine": {
       if (parsed.adapter !== "ec2" && parsed.adapter !== "fly") {
         throw usageError("machine requires --adapter ec2 or --adapter fly.", "missing_value");
+      }
+      if (parsed.configFile !== undefined) {
+        const { machineCreateConfigProfile } = await import("./machine-create-config.js");
+        const { schema, parse } = machineCreateConfigProfile(parsed.adapter);
+        const spec = await readOperationConfig(parsed.configFile, schema.title, parse);
+        const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
+        printJson(await capsule.machine.create({ ...spec, region: parsed.region }));
+        return;
       }
       const capsule = await createCapsule(parsed, await loadEffectivePolicy(parsed));
       if (!parsed.name) {
@@ -3328,13 +3491,30 @@ export async function main(argv: string[]): Promise<void> {
       return;
     }
     case "sandbox": {
+      const config =
+        parsed.configFile === undefined
+          ? {
+              image: parsed.image ?? "node:22",
+              command: parsed.passthrough?.length ? parsed.passthrough : ["node", "-e", "console.log('hello from sandbox')"]
+            }
+          : await readOperationConfig<DockerSandboxConfig | E2BSandboxConfig>(
+              parsed.configFile,
+              "Sandbox config",
+              (await sandboxConfigProfile(parsed.adapter)).parse
+            );
+      const spec = "template" in config ? { image: config.template, timeoutMs: config.timeoutMs } : { image: config.image };
+      const { command: program } = config;
       await withOwnedCapsule(parsed, async (capsule) => {
-        const image = parsed.image ?? "node:22";
-        const program = parsed.passthrough?.length ? parsed.passthrough : ["node", "-e", "console.log('hello from sandbox')"];
-        const sandbox = await capsule.sandbox.create({ image });
+        const sandbox = await capsule.sandbox.create(spec);
         try {
           const result = await sandbox.exec({ command: program });
-          process.exitCode = writeRun(modes, parsed, { adapter: capsule.adapterName(), image, command: program, status: "succeeded" }, result, result.receipt);
+          process.exitCode = writeRun(
+            modes,
+            parsed,
+            { adapter: capsule.adapterName(), image: spec.image, command: program, status: "succeeded" },
+            result,
+            result.receipt
+          );
         } finally {
           await sandbox.destroy();
         }

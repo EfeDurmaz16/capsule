@@ -1,6 +1,7 @@
 // One table drives parsing, help and shell completion. Every command lists the options it reads; any
 // other option, an unknown command or action, or an extra argument is a usage error before any work.
 import { parseArgs } from "node:util";
+import { canonicalAdapterName, kubernetesTargetOptions, serviceDeployProfile, serviceDeployProfileAdapters } from "./adapters.js";
 import { usageError } from "./contract.js";
 
 type Kind = "string" | "array" | "boolean" | "number";
@@ -37,7 +38,7 @@ capability s <path> Capability path, for example job.run
 cleanup-file s <file> Preview cleanup plan file
 cluster s <name> ECS cluster
 compatibility-date s <date> Cloudflare Workers compatibility date
-config-file s <file> Preview config file
+config-file s <file> Operation configuration JSON file
 container-name s <name> ECS container name
 context s <name> Kubernetes context
 database s <name> Neon database name
@@ -47,7 +48,7 @@ entrypoint s <file> Edge entrypoint module
 environment-id s <id> Azure Container Apps environment id
 explain b - Show guidance for each capability
 force b - Overwrite files, or force a provider delete where supported
-function-name s <name> Lambda function name
+function-name s <name|arn> Lambda function name or ARN (optionally qualified)
 hard-delete b - Delete the Neon branch permanently
 id s <id> Resource or receipt id
 image s <image> Container image
@@ -77,6 +78,7 @@ resource-group s <name> Azure resource group
 right=rightAdapter s <name> Second provider to compare
 role s <name> Neon role name
 route=routes a <route> Edge route (repeatable)
+secret-env a <name=secret:version> Cloud Run Secret Manager environment reference (repeatable)
 security-group=securityGroups a <id> AWS security group (repeatable)
 spec-file s <file> Policy input JSON
 since s <time> Export from this ISO 8601 date or time (inclusive)
@@ -136,8 +138,14 @@ export const commandSpecs: Record<string, CommandSpec> = {
   },
   sandbox: {
     summary: "Create a sandbox, run one command in it, then destroy it",
-    usage: ["sandbox [options] -- <command>..."],
-    options: executionOptions,
+    usage: [
+      "sandbox [options] -- <command>...",
+      "sandbox --adapter <docker|e2b|daytona|modal> --config-file <file>",
+      "sandbox schema --adapter <docker|e2b|daytona|modal>"
+    ],
+    options: [...executionOptions, "config-file"],
+    actions: { schema: { summary: "Print the sandbox config JSON Schema", options: ["adapter"] } },
+    defaultAction: "run",
     passthrough: true,
     examples: ['sandbox --adapter e2b -- node -e "console.log(1)"']
   },
@@ -192,10 +200,18 @@ export const commandSpecs: Record<string, CommandSpec> = {
   },
   job: {
     summary: "Run, inspect, or cancel a provider job",
-    usage: ["job [run] --image <image> [options] [-- <command>...]", "job status --id <id> [options]", "job cancel --id <id> [--reason <text>] [options]"],
-    options: [...executionOptions, "name", "id", "reason"],
+    usage: [
+      "job [run] --image <image> [options] [-- <command>...]",
+      "job run --adapter kubernetes --config-file <file> [options]",
+      "job run --adapter lambda --function-name <name|arn> --config-file <file> [options]",
+      "job schema --adapter <kubernetes|lambda> [--json]",
+      "job status --id <id> [options]",
+      "job cancel --id <id> [--reason <text>] [options]"
+    ],
+    options: [...executionOptions, "name", "id", "reason", "config-file"],
     actions: {
       run: { summary: "Run a job (default)" },
+      schema: { summary: "Print the selected Job run JSON Schema", options: ["adapter"] },
       status: { summary: "Show a job's status", args: ["id"] },
       cancel: { summary: "Cancel a job", args: ["id"] }
     },
@@ -207,12 +223,15 @@ export const commandSpecs: Record<string, CommandSpec> = {
     summary: "Deploy, inspect, or delete a provider service",
     usage: [
       "service [deploy] --name <name> --image <image> [--port <port>] [options]",
+      "service deploy --config-file <file> --adapter <name> [options]",
+      "service schema --adapter <name> [--json]",
       "service status --id <id> [options]",
       "service delete --id <id> --yes [options]"
     ],
-    options: [...executionOptions, "name", "id", "port", "force", "reason", "yes"],
+    options: [...executionOptions, "name", "id", "port", "secret-env", "config-file", "force", "reason", "yes"],
     actions: {
       deploy: { summary: "Deploy a service (default)" },
+      schema: { summary: "Print a service deploy configuration JSON Schema", options: ["adapter"] },
       status: { summary: "Show a service's status", args: ["id"] },
       delete: { summary: "Delete a service (asks first)", args: ["id"] }
     },
@@ -221,23 +240,45 @@ export const commandSpecs: Record<string, CommandSpec> = {
   },
   machine: {
     summary: "Create a provider machine",
-    usage: ["machine --adapter ec2|fly --name <name> [options]"],
-    options: [...executionOptions, "name"],
+    usage: [
+      "machine --adapter ec2|fly --name <name> [options]",
+      "machine create --adapter ec2|fly --config-file <file> [options]",
+      "machine schema --adapter ec2|fly"
+    ],
+    options: [...executionOptions, "name", "config-file"],
+    actions: {
+      create: { summary: "Create a machine (default)" },
+      schema: { summary: "Print the machine create configuration JSON Schema", options: ["adapter"] }
+    },
+    defaultAction: "create",
     examples: ["machine --adapter fly --app-name my-app --name dev --image <image>"]
   },
   edge: {
     summary: "Deploy an edge function",
-    usage: ["edge --adapter cloudflare|vercel --name <name> [options] <module>"],
-    options: [...executionOptions, "name", "entrypoint", "route"],
+    usage: [
+      "edge --adapter cloudflare|vercel --name <name> [options] <module>",
+      "edge --adapter cloudflare|vercel --config-file <file> [options]",
+      "edge schema --adapter cloudflare|vercel"
+    ],
+    options: [...executionOptions, "name", "entrypoint", "route", "config-file"],
     args: ["module"],
     examples: ["edge --adapter cloudflare --name my-worker ./dist/worker.js"]
   },
   neon: {
     summary: "Create or delete a Neon branch",
-    usage: ["neon branch-create --project <id> --name <name> [options]", "neon branch-delete --project <id> --branch-id <id> --yes [--hard-delete]"],
-    options: [...executionOptions, "project", "name", "parent", "branch-id", "hard-delete", "yes"],
-    actions: { "branch-create": { summary: "Create a branch" }, "branch-delete": { summary: "Delete a branch (asks first)" } },
-    examples: ["neon branch-create --project <id> --name pr-42"]
+    usage: [
+      "neon branch-create --project <id> --name <name> [options]",
+      "neon branch-create --config-file <file> [options]",
+      "neon schema",
+      "neon branch-delete --project <id> --branch-id <id> --yes [--hard-delete]"
+    ],
+    options: [...executionOptions, "project", "name", "parent", "config-file", "branch-id", "hard-delete", "yes"],
+    actions: {
+      "branch-create": { summary: "Create a branch" },
+      "branch-delete": { summary: "Delete a branch (asks first)" },
+      schema: { summary: "Print the branch create JSON Schema", options: ["adapter"] }
+    },
+    examples: ["neon branch-create --project <id> --name pr-42", "neon branch-create --config-file branch.json"]
   },
   preview: {
     summary: "Plan, create, or destroy a preview environment",
@@ -292,11 +333,14 @@ export const commandSpecs: Record<string, CommandSpec> = {
     examples: ["examples run capability-check --dry-run"]
   },
   adapter: {
-    summary: "Scaffold a new adapter package",
-    usage: ["adapter scaffold <provider> --domain <domain> [--out-dir <dir>] [--force]"],
+    summary: "Discover adapter namespaces or scaffold a package",
+    usage: ["adapter namespaces [--json]", "adapter scaffold <provider> --domain <domain> [--out-dir <dir>] [--force]"],
     options: ["provider", "name", "domain", "out-dir", "force"],
-    actions: { scaffold: { summary: "Write the package files", args: ["provider"] } },
-    examples: ["adapter scaffold acme --domain sandbox"]
+    actions: {
+      namespaces: { summary: "List qualified cloud targets and CLI availability" },
+      scaffold: { summary: "Write the package files", args: ["provider"] }
+    },
+    examples: ["adapter namespaces --json", "adapter scaffold acme --domain sandbox"]
   },
   "live-test": {
     summary: "Plan or validate live provider tests",
@@ -497,17 +541,108 @@ export function parseCommandLine(argv: string[]): ParsedLine {
     const where = command.passthrough ? " Put the command to run after --." : "";
     throw usageError(`Unexpected argument "${extra}" for capsule ${path.join(" ")}.${where}`, "invalid_arguments", { hint: helpHint(path) });
   }
-  const action = path[1];
-  const actionOptions = action === undefined ? undefined : command.actions?.[action]?.options;
+  // Resolve explicit names before any provider-specific argument checks or discovery.
+  if (typeof target.adapter === "string") target.adapter = canonicalAdapterName(target.adapter);
+  const edgeSchema = parsed.command === "edge" && isEdgeSchema(target.name, positionals[0]);
+  const action = edgeSchema ? "schema" : path[1];
+  const actionOptions = edgeSchema ? ["adapter"] : command.actions?.[action ?? ""]?.options;
   const notHereForAction = actionOptions && seen.find((name) => !actionOptions.includes(name) && !globalOptionSpecs[name]);
   if (notHereForAction) {
-    throw usageError(`capsule ${path.join(" ")} does not take --${notHereForAction}.`, "unknown_option", { hint: helpHint(path) });
+    const commandPath = edgeSchema ? ["edge", "schema"] : path;
+    throw usageError(`capsule ${commandPath.join(" ")} does not take --${notHereForAction}.`, "unknown_option", { hint: helpHint(commandPath) });
+  }
+  if (parsed.command === "machine" && (action === "schema" || target.configFile !== undefined)) {
+    if (target.adapter !== "ec2" && target.adapter !== "fly") throw usageError("Select --adapter ec2 or fly for machine schema or --config-file.");
+    if (target.configFile !== undefined) {
+      const targets = ["config-file", "region", ...(target.adapter === "ec2" ? ["subnet-id", "security-group"] : ["app-name"])];
+      const allowed = ["adapter", "policy-file", "receipt-file", ...targets];
+      const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
+      if (unsupported) throw usageError(`--config-file cannot be combined with --${unsupported}.`);
+      rejectBlankConfigTarget(targets, target);
+    }
+  }
+  if (parsed.command === "edge" && (edgeSchema || target.configFile !== undefined)) {
+    if (target.adapter !== "cloudflare" && target.adapter !== "vercel") {
+      throw usageError("Select --adapter cloudflare or vercel for edge schema or --config-file.");
+    }
+    if (target.configFile !== undefined) {
+      const targets = ["config-file", ...(target.adapter === "vercel" ? ["project-name", "target"] : [])];
+      const allowed = ["adapter", "policy-file", "receipt-file", ...targets];
+      const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
+      if (unsupported) throw usageError(`--config-file cannot be combined with --${unsupported}.`);
+      if (positionals.length > 0) throw usageError("--config-file cannot be combined with a module path.");
+      rejectBlankConfigTarget(targets, target);
+    }
+  }
+  if (parsed.command === "neon" && target.configFile !== undefined) {
+    if (action !== "branch-create") throw usageError("--config-file requires neon branch-create.");
+    const allowed = ["adapter", "config-file", "database", "role", "policy-file", "receipt-file"];
+    const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
+    if (unsupported) throw usageError(`--config-file cannot be combined with --${unsupported}.`);
+  }
+  if (parsed.command === "service" && target.configFile !== undefined) {
+    if (action !== "deploy") throw usageError("--config-file requires service deploy.");
+    const profile = serviceDeployProfile(target.adapter);
+    if (!profile) {
+      throw usageError(`Select a deploy configuration adapter with --adapter. Supported adapters: ${serviceDeployProfileAdapters.join(", ")}.`);
+    }
+    const workload = seen.find((name) => ["name", "image", "port", "secret-env"].includes(name));
+    if (workload) throw usageError(`--config-file cannot be combined with --${workload}.`);
+    const allowed = ["adapter", "config-file", "policy-file", "receipt-file", ...profile.targetOptions];
+    const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
+    if (unsupported) throw usageError(`--${unsupported} is not used by ${String(target.adapter)} with --config-file.`);
+    const missing = profile.requiredTargetOptions?.find((name) => !seen.includes(name));
+    if (missing) throw usageError(`--${missing} is required by ${String(target.adapter)} with --config-file.`, "missing_value");
+    rejectBlankConfigTarget(profile.targetOptions, target);
+  }
+  if (parsed.command === "sandbox" && (action === "schema" || target.configFile !== undefined)) {
+    if (target.adapter !== "docker" && target.adapter !== "e2b" && target.adapter !== "daytona" && target.adapter !== "modal") {
+      throw usageError("Select --adapter docker, e2b, daytona, or modal.");
+    }
+    if (target.configFile !== undefined) {
+      const targetOptions = target.adapter === "modal" ? ["app-name"] : [];
+      const allowed = ["adapter", "config-file", "policy-file", "receipt-file", ...targetOptions];
+      const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
+      if (unsupported) throw usageError(`--config-file cannot be combined with --${unsupported}.`);
+      if (parsed.passthrough.length > 0) throw usageError("--config-file cannot be combined with a command after --.");
+      rejectBlankConfigTarget(targetOptions, target);
+    }
+  }
+  if (parsed.command === "job" && (action === "schema" || target.configFile !== undefined)) {
+    if (target.adapter !== "kubernetes" && target.adapter !== "lambda") {
+      throw usageError("Select --adapter kubernetes or lambda for job schema or --config-file.");
+    }
+    if (target.configFile !== undefined) {
+      if (action !== "run") throw usageError("--config-file requires job run.");
+      const targetOptions = target.adapter === "lambda" ? ["function-name", "region"] : kubernetesTargetOptions;
+      const allowed = ["adapter", "config-file", "policy-file", "receipt-file", ...targetOptions];
+      const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
+      if (unsupported) throw usageError(`--config-file cannot be combined with --${unsupported}.`);
+      if (parsed.passthrough.length > 0) throw usageError("--config-file cannot be combined with a command after --.");
+      rejectBlankConfigTarget(targetOptions, target);
+      if (target.adapter === "lambda" && target.functionName === undefined) {
+        throw usageError("--function-name is required by lambda with --config-file.", "missing_value");
+      }
+    }
   }
   const takesCommand = command.passthrough && (action === undefined || action === "run");
   if (parsed.passthrough.length > 0 && !takesCommand) {
     throw usageError(`capsule ${path.join(" ")} does not take a command after --.`, "invalid_arguments", { hint: helpHint(path) });
   }
   return parsed;
+}
+
+export function isEdgeSchema(name: unknown, module: unknown): boolean {
+  return name === undefined && module === "schema";
+}
+
+function rejectBlankConfigTarget(options: readonly string[], target: Record<string, unknown>): void {
+  const blank = options.find((name) => {
+    const value = target[optionSpecs[name]!.field];
+    if (Array.isArray(value)) return value.some((item: unknown) => typeof item !== "string" || !item.trim());
+    return typeof value === "string" && !value.trim();
+  });
+  if (blank) throw usageError(`--${blank} must have a nonempty value with --config-file.`, "missing_value");
 }
 
 function column(rows: Array<[string, string]>): string[] {

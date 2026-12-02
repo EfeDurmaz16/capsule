@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync, sign as signWithKey } from "node:crypto";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createReceipt, explainPolicy } from "@capsule-sdk/core";
+import { createReceipt, explainPolicy, type ServiceStatusResult } from "@capsule-sdk/core";
 import { describe, expect, test, vi } from "vitest";
 import { emulationCatalog, emulationModes } from "./emulate-catalog.js";
 import {
@@ -21,6 +23,7 @@ import {
   createShellCompletionScript,
   liveTestCommandPlan,
   main,
+  runCli,
   parse,
   redactPolicyExplanation,
   selectProvidersForRecipe,
@@ -31,6 +34,24 @@ import {
 } from "./index.js";
 
 describe("CLI doctor credential diagnostics", () => {
+  test("reports only the supported Cloud Run credential environment variables", () => {
+    const unsupported = providerCredentialDiagnostics({ GOOGLE_APPLICATION_CREDENTIALS_JSON: "synthetic-json" }, "cloud-run");
+    expect(unsupported).toMatchObject([
+      {
+        status: "missing",
+        configuredEnv: [],
+        requiredEnv: ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_OAUTH_ACCESS_TOKEN"],
+        missingEnv: ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_OAUTH_ACCESS_TOKEN"],
+        notes: [expect.stringContaining("gcloud auth application-default login")]
+      }
+    ]);
+    for (const name of ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_OAUTH_ACCESS_TOKEN"]) {
+      expect(providerCredentialDiagnostics({ [name]: "synthetic-credential" }, "cloud-run")).toMatchObject([
+        { status: "configured", configuredEnv: [name], missingEnv: [] }
+      ]);
+    }
+  });
+
   test("reports configured and missing providers without secret values", () => {
     const diagnostics = providerCredentialDiagnostics({
       E2B_API_KEY: "secret-e2b",
@@ -316,6 +337,84 @@ describe("CLI capability explanations", () => {
 
   test("compares ECS capabilities without requiring deployment options", async () => {
     await expect(compareProviderCapabilities("ecs", "e2b")).resolves.toMatchObject({ left: { provider: "ecs" } });
+  });
+
+  test("compares qualified cloud adapters using their existing service identities", async () => {
+    const legacy = await compareProviderCapabilities("ecs", "cloud-run");
+    expect(await compareProviderCapabilities("aws.ecs", "gcp.cloud-run")).toEqual(legacy);
+  });
+
+  test("queries the same ECS service and applies the same policy through both adapter spellings", async () => {
+    const serviceArn = "arn:aws:ecs:eu-west-1:000000000000:service/demo/api";
+    const calls: { target: string | string[] | undefined; input: unknown }[] = [];
+    const server = createServer(async (request, response) => {
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      calls.push({ target: request.headers["x-amz-target"], input: JSON.parse(body) });
+      response.setHeader("content-type", "application/x-amz-json-1.1");
+      response.end(JSON.stringify({ services: [{ serviceArn, serviceName: "api", status: "ACTIVE", desiredCount: 1, runningCount: 1 }] }));
+    });
+    const dir = await mkdtemp(join(tmpdir(), "capsule-ecs-namespace-"));
+    const output = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("ECS loopback server has no TCP listener");
+      vi.stubEnv("AWS_ENDPOINT_URL_ECS", `http://127.0.0.1:${address.port}`);
+      vi.stubEnv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "false");
+      vi.stubEnv("AWS_PROFILE", undefined);
+      vi.stubEnv("AWS_ACCESS_KEY_ID", "loopback-key");
+      vi.stubEnv("AWS_SECRET_ACCESS_KEY", "loopback-secret");
+      vi.stubEnv("AWS_SESSION_TOKEN", undefined);
+      const policyFile = join(dir, "capsule.policy.json");
+      const policy = { approvals: { required: true, reason: "protect deployments" } };
+      await writeFile(policyFile, JSON.stringify(policy));
+      const flags = [
+        "--region",
+        "eu-west-1",
+        "--cluster",
+        "demo",
+        "--task-definition",
+        "api:1",
+        "--container-name",
+        "main",
+        "--id",
+        "api",
+        "--policy-file",
+        policyFile,
+        "--json"
+      ];
+      const results = [];
+      for (const adapter of ["ecs", "aws.ecs"]) {
+        await main(["service", "status", "--adapter", adapter, ...flags]);
+        const { receipt, ...status } = JSON.parse(String(output.mock.lastCall?.[0])) as ServiceStatusResult;
+        expect(receipt).toMatchObject({ provider: "ecs", adapter: "ecs", type: "service.status", policy: { decision: "allowed", applied: policy } });
+        results.push(status);
+      }
+      expect(results[0]).toMatchObject({ id: serviceArn, name: "api", provider: "ecs", status: "ready" });
+      expect(results[1]).toEqual(results[0]);
+      const expectedCall = { target: "AmazonEC2ContainerServiceV20141113.DescribeServices", input: { cluster: "demo", services: ["api"] } };
+      expect(calls).toEqual([expectedCall, expectedCall]);
+    } finally {
+      output.mockRestore();
+      vi.unstubAllEnvs();
+      if (server.listening) {
+        const closed = once(server, "close");
+        server.close();
+        await closed;
+      }
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.each(["bash", "zsh", "fish"] as const)("%s completes executable qualified adapters", (shell) => {
+    const script = createShellCompletionScript(shell);
+    expect(script).toContain("aws.ec2");
+    expect(script).toContain("aws.ecs");
+    expect(script).toContain("aws.lambda");
+    expect(script).toContain("gcp.cloud-run");
+    expect(script).not.toContain("gcp.gce");
   });
 
   test("prints remediation hints for unsupported CLI capabilities", async () => {
@@ -1570,6 +1669,99 @@ describe("CLI provider verification matrix", () => {
 });
 
 describe("CLI service lifecycle parsing", () => {
+  test("Cloud Run deploy JSON and HTTP errors keep failure codes without provider diagnostic text", async () => {
+    const sentinel = "synthetic-inline-value-echoed-by-provider";
+    const operation = { name: "operations/deploy", done: true, error: { code: 3, message: sentinel, details: [{ description: sentinel }] } };
+    const fetchFixture = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ name: operation.name, done: false }))
+      .mockResolvedValueOnce(Response.json(operation))
+      .mockResolvedValueOnce(Response.json({ error: { code: 400, message: sentinel } }, { status: 400 }));
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubEnv("GOOGLE_OAUTH_ACCESS_TOKEN", "test-access-token");
+    vi.stubGlobal("fetch", fetchFixture);
+    try {
+      const args = [
+        "service",
+        "deploy",
+        "--adapter",
+        "cloud-run",
+        "--project-id",
+        "proj",
+        "--location",
+        "us-central1",
+        "--name",
+        "api",
+        "--image",
+        "fixture/api",
+        "--json"
+      ];
+      await runCli(args);
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+        status: "failed",
+        metadata: { operation: { name: operation.name, error: { code: 3 } } }
+      });
+      expect(await runCli(args)).not.toBe(0);
+      expect(error.mock.calls[0]?.[0]).toContain("HTTP status 400");
+      expect(JSON.stringify([log.mock.calls, error.mock.calls])).not.toContain(sentinel);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      log.mockRestore();
+      error.mockRestore();
+      process.exitCode = undefined;
+    }
+  });
+
+  test("Cloud Run deploy sends native secret references and deploy/status JSON omits inline values", async () => {
+    const serviceName = "projects/proj/locations/us-central1/services/api";
+    const secretEnv = [
+      { name: "TOKEN", valueSource: { secretKeyRef: { secret: "projects/123456789/secrets/test-token", version: "2" } } },
+      { name: "SECOND", valueSource: { secretKeyRef: { secret: "local-secret", version: "latest" } } }
+    ];
+    const service = {
+      name: serviceName,
+      template: { containers: [{ image: "fixture/api", env: [{ name: "INLINE", value: "synthetic-private-value" }, ...secretEnv] }] }
+    };
+    const provider = vi.fn(async (_input: string, init?: RequestInit) =>
+      Response.json(init?.method === "POST" ? { name: "operations/deploy", done: true, response: service } : service)
+    );
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.stubEnv("GOOGLE_OAUTH_ACCESS_TOKEN", "test-access-token");
+    vi.stubGlobal("fetch", provider);
+    try {
+      const options = ["--adapter", "cloud-run", "--project-id", "proj", "--location", "us-central1", "--json"];
+      await main([
+        "service",
+        "deploy",
+        ...options,
+        "--name",
+        "api",
+        "--image",
+        "fixture/api",
+        "--secret-env",
+        "TOKEN=projects/123456789/secrets/test-token:2",
+        "--secret-env",
+        "SECOND=local-secret:latest"
+      ]);
+      await main(["service", "status", ...options, "--id", "api"]);
+      const requestBody = JSON.parse(String(provider.mock.calls[0]?.[1]?.body));
+      expect(requestBody.template.containers[0].env).toEqual(secretEnv);
+      expect(new Headers(provider.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer test-access-token");
+      expect(log.mock.calls).toHaveLength(2);
+      expect(JSON.stringify(log.mock.calls)).not.toContain("synthetic-private-value");
+      expect(JSON.stringify(log.mock.calls)).toContain("secretKeyRef");
+      await expect(main(["service", "status", ...options, "--id", "api", "--secret-env", "SECOND=local-secret:latest"])).rejects.toThrow(
+        "requires service deploy --adapter cloud-run"
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      log.mockRestore();
+    }
+  });
+
   test("parses service status and delete flags", () => {
     expect(parse(["service", "status", "--adapter", "cloud-run", "--id", "api"])).toMatchObject({
       command: "service",

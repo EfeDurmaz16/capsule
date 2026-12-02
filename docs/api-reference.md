@@ -55,6 +55,9 @@ Exports:
 - `AzureContainerAppsClient` (class)
 - `AzureContainerAppsClientOptions` (interface)
 - `AzureContainerAppsRequestOptions` (interface)
+- `AzureServiceDeployConfig` (type)
+- `azureServiceDeployConfigSchema` (const)
+- `parseAzureServiceDeployConfig` (function)
 
 ## @capsule-sdk/bridge-worker
 
@@ -240,6 +243,11 @@ Exports:
 - `CloudRunClientOptions` (interface)
 - `CloudRunExecution` (interface)
 - `CloudRunRevision` (interface)
+- `CloudRunSecretReference` (type)
+- `CloudRunServiceDeployConfig` (type)
+- `cloudRunServiceDeployConfigSchema` (const)
+- `CloudRunServiceProviderOptions` (type)
+- `parseCloudRunServiceDeployConfig` (function)
 
 ## @capsule-sdk/cloudflare
 
@@ -616,8 +624,11 @@ Exports:
 - `dockerCapabilities` (const)
 - `DockerCommandResult` (interface)
 - `DockerOutputBounds` (interface)
+- `DockerSandboxConfig` (interface)
+- `dockerSandboxConfigSchema` (const)
 - `dockerWorkerPool` (function)
 - `DockerWorkerRequest` (interface)
+- `parseDockerSandboxConfig` (function)
 - `runDocker` (function)
 - `RunDockerOptions` (interface)
 
@@ -633,6 +644,9 @@ Exports:
 - `e2b` (function)
 - `E2BAdapterOptions` (interface)
 - `e2bCapabilities` (const)
+- `E2BSandboxConfig` (interface)
+- `e2bSandboxConfigSchema` (const)
+- `parseE2BSandboxConfig` (function)
 
 ## @capsule-sdk/ec2
 
@@ -659,6 +673,9 @@ Exports:
 - `ecs` (function)
 - `ECSAdapterOptions` (interface)
 - `ecsCapabilities` (const)
+- `ECSServiceDeployConfig` (interface)
+- `ecsServiceDeployConfigSchema` (const)
+- `parseECSServiceDeployConfig` (function)
 
 ## @capsule-sdk/fly
 
@@ -700,6 +717,12 @@ Exports:
 - `kubernetes` (function)
 - `KubernetesAdapterOptions` (interface)
 - `kubernetesCapabilities` (const)
+- `KubernetesJobConfig` (interface)
+- `kubernetesJobConfigSchema` (const)
+- `KubernetesServiceDeployConfig` (interface)
+- `kubernetesServiceDeployConfigSchema` (const)
+- `parseKubernetesJobConfig` (function)
+- `parseKubernetesServiceDeployConfig` (function)
 
 ## @capsule-sdk/lambda
 
