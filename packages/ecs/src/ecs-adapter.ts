@@ -10,7 +10,8 @@ import {
   UpdateServiceCommand,
   type Service,
   type ServiceDeployment as EcsServiceDeployment,
-  type Task
+  type Task,
+  type ECSClientConfig
 } from "@aws-sdk/client-ecs";
 import {
   asProviderError,
@@ -41,6 +42,7 @@ import {
   type ServiceStatusResult,
   type ServiceStatusSpec
 } from "@capsule-sdk/core";
+import { defaultServiceDesiredCount } from "./service-deploy-config.js";
 
 interface ECSClientLike {
   send(
@@ -80,6 +82,7 @@ export interface ECSAdapterOptions {
   launchType?: "FARGATE" | "EC2" | "EXTERNAL";
   /** Bounds for observing service.delete until ECS reports the service INACTIVE. */
   deleteObservation?: ECSDeleteObservationOptions;
+  clientOptions?: Pick<ECSClientConfig, "endpoint" | "credentials" | "maxAttempts">;
   client?: ECSClientLike;
 }
 
@@ -375,7 +378,7 @@ function serviceMetadata(service: Service | undefined, extra: Record<string, unk
 }
 
 function defaultClient(options: ECSAdapterOptions): ECSClientLike {
-  return new ECSClient({ region: options.region });
+  return new ECSClient({ ...options.clientOptions, region: options.region });
 }
 
 function classifiedClient(client: ECSClientLike): ECSClientLike {
@@ -665,7 +668,7 @@ export function ecs(options: ECSAdapterOptions): CapsuleAdapter {
             serviceName: spec.name,
             taskDefinition: options.taskDefinition,
             launchType: options.launchType ?? "FARGATE",
-            desiredCount: spec.scale?.min ?? 1,
+            desiredCount: spec.scale?.min ?? defaultServiceDesiredCount,
             networkConfiguration: networkConfiguration(options),
             tags: tags(spec.labels, spec.idempotencyKey, "service.deploy")
           })

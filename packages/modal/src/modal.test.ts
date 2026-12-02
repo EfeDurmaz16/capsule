@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AdapterExecutionError,
@@ -175,7 +176,7 @@ describe("modal adapter", () => {
     expect(result.stdout).toContain("node");
     expect(store.receipts.find((receipt) => receipt.type === "sandbox.create")?.metadata).toMatchObject({
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1",
+      adapterVersion: manifest.version,
       appName: "capsule-test",
       environment: "test-env",
       image: "node:22",
@@ -183,14 +184,14 @@ describe("modal adapter", () => {
     });
     expect(result.receipt?.metadata).toMatchObject({
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1",
+      adapterVersion: manifest.version,
       mode: "text",
       workdir: "/workspace",
       timeoutMs: 5_000
     });
     expect(store.receipts.find((receipt) => receipt.type === "sandbox.destroy")?.metadata).toMatchObject({
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1",
+      adapterVersion: manifest.version,
       polls: 1,
       exitCode: 137
     });

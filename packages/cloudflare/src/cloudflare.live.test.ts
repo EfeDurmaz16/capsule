@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,7 +44,7 @@ describe("cloudflare live smoke", () => {
       expect(version.receipt?.metadata).toMatchObject({
         providerApiVersion: "client/v4",
         runtimeVersion: process.version,
-        adapterVersion: "0.1.1"
+        adapterVersion: manifest.version
       });
     },
     120_000
@@ -88,7 +89,7 @@ describe("cloudflare live smoke", () => {
       expect(deployment.receipt?.metadata).toMatchObject({
         providerApiVersion: "client/v4",
         runtimeVersion: process.version,
-        adapterVersion: "0.1.1"
+        adapterVersion: manifest.version
       });
       if (process.env.CAPSULE_CLOUDFLARE_WORKERS_DEV_SUBDOMAIN ?? process.env.CAPSULE_WORKER_WORKERS_DEV_SUBDOMAIN) {
         expect(deployment.url).toContain(".workers.dev");
@@ -148,7 +149,7 @@ describe("cloudflare live smoke", () => {
       expect(rollback.receipt?.metadata).toMatchObject({
         providerApiVersion: "client/v4",
         runtimeVersion: process.version,
-        adapterVersion: "0.1.1"
+        adapterVersion: manifest.version
       });
     },
     120_000

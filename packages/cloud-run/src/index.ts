@@ -1,2 +1,9 @@
-export { cloudRun, cloudRunCapabilities, type CloudRunAdapterOptions } from "./cloud-run-adapter.js";
+export {
+  cloudRun,
+  cloudRunCapabilities,
+  type CloudRunAdapterOptions,
+  type CloudRunSecretReference,
+  type CloudRunServiceProviderOptions
+} from "./cloud-run-adapter.js";
 export { CloudRunClient, type CloudRunClientOptions, type CloudRunExecution, type CloudRunRevision } from "./cloud-run-client.js";
+export { cloudRunServiceDeployConfigSchema, parseCloudRunServiceDeployConfig, type CloudRunServiceDeployConfig } from "./service-deploy-config.js";
