@@ -38,6 +38,7 @@ import type {
   DeployEdgeSpec,
   DeployServiceSpec,
   DeleteServiceSpec,
+  ServicePromotionGrant,
   EdgeLogsSpec,
   EdgeStatusSpec,
   JobLogsSpec,
@@ -70,6 +71,8 @@ export interface CapsuleOptions {
   deploymentStatePath?: string;
   /** Local SQLite file for durable sandbox.create. Each sandbox requires a stable idempotencyKey. */
   sandboxStatePath?: string;
+  /** Resolve the current trusted approval by deployment key on each create or replay. */
+  resolveServicePromotion?: (key: string) => Promise<ServicePromotionGrant | null>;
   policy?: CapsulePolicy;
   receipts?: boolean;
   receiptPersistence?: ReceiptPersistenceMode;
@@ -339,6 +342,8 @@ export class Capsule {
       deploy: async (input: DeployServiceSpec) => {
         this.require("service.deploy");
         const path = this.options.deploymentStatePath;
+        const resolvePromotion = this.options.resolveServicePromotion;
+        if (resolvePromotion && path === undefined) throw new Error("Service promotion requires durable deployment state.");
         // A durable intent, its approval and the eventual create must all refer to the same request.
         const spec = path === undefined ? input : structuredClone(input);
         const policyInput = {
@@ -354,7 +359,7 @@ export class Capsule {
           (context) =>
             path === undefined
               ? service.deploy(this.owned(spec), context)
-              : recoverableDeploy(path, provider, service, spec, this.options.owner?.job, () => this.owned(spec), context),
+              : recoverableDeploy(path, provider, service, spec, this.options.owner?.job, () => this.owned(spec), context, resolvePromotion),
           { ...policyInput, receiptScopes: receiptScope("service.deploy", "service.deploy") }
         );
       },
