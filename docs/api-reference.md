@@ -546,6 +546,7 @@ Exports:
 - `SandboxAdapter` (interface)
 - `SandboxDestroyOptions` (interface)
 - `SandboxHandle` (interface)
+- `sandboxIntentOwner` (function)
 - `sanitizeProviderOptions` (function)
 - `sanitizeReceiptMetadata` (function)
 - `ServiceAdapter` (interface)
@@ -615,6 +616,8 @@ Exports:
 - `dockerCapabilities` (const)
 - `DockerCommandResult` (interface)
 - `DockerOutputBounds` (interface)
+- `dockerWorkerPool` (function)
+- `DockerWorkerRequest` (interface)
 - `runDocker` (function)
 - `RunDockerOptions` (interface)
 
