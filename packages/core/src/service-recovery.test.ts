@@ -108,3 +108,38 @@ test("fresh approval may resume the same deployment but a denied grant blocks re
   expect(f.deploy).toHaveBeenCalledTimes(1);
   expect(f.observe).toHaveBeenCalledTimes(2);
 });
+
+test("a trusted promotion binds a winner and target before any adapter call, including on replay", async ({ onTestFinished }) => {
+  const f = fixture(onTestFinished);
+  const grant = { id: "release-1", image: spec.image!, provider: "test", scope: "test-scope", serviceName: "api" };
+  const resolve = vi.fn(async (_key: string): Promise<typeof grant | null> => grant);
+  const deploy = (request = spec) =>
+    new Capsule({
+      adapter: f.adapter,
+      deploymentStatePath: f.state,
+      resolveServicePromotion: resolve
+    }).service.deploy(request);
+  const validate = vi.fn();
+  f.service.recovery!.validate = validate;
+  await expect(new Capsule({ adapter: f.adapter, resolveServicePromotion: resolve }).service.deploy(spec)).rejects.toThrow(/durable/);
+  for (const invalid of [null, { ...grant, provider: "other" }, { ...grant, scope: "other" }, { ...grant, serviceName: "other" }]) {
+    resolve.mockResolvedValueOnce(invalid);
+    await expect(deploy()).rejects.toThrow(/promotion/);
+  }
+  await expect(deploy({ ...spec, image: "api@sha256:" + "b".repeat(64) })).rejects.toThrow(/promotion/);
+  await expect(deploy({ ...spec, source: { path: "." } })).rejects.toThrow(/promotion/);
+  expect(existsSync(f.state)).toBe(false);
+  expect(validate).not.toHaveBeenCalled();
+  expect(f.deploy).not.toHaveBeenCalled();
+  expect(f.observe).not.toHaveBeenCalled();
+  expect((await deploy()).status).toBe("ready");
+  resolve.mockResolvedValueOnce(null);
+  await expect(deploy()).rejects.toThrow(/promotion/);
+  resolve.mockResolvedValueOnce({ ...grant, id: "replacement" });
+  await expect(deploy()).rejects.toThrow(/bound to another/);
+  await expect(f.capsule().service.deploy(spec)).rejects.toThrow(/bound to another/);
+  expect(f.observe).toHaveBeenCalledTimes(1);
+  expect((await deploy()).status).toBe("ready");
+  expect(f.deploy).toHaveBeenCalledTimes(1);
+  expect(resolve).toHaveBeenCalledWith(spec.idempotencyKey);
+});
