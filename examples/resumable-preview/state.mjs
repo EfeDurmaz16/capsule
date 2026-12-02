@@ -126,7 +126,6 @@ export async function runPreview(action, input, filename, providers) {
       return report("destroyed");
     }
 
-    const unchanged = Object.values(resources).every(({ phase }) => phase === "ready");
     for (const kind of ["neon", "service"]) {
       const { phase, id } = resources[kind];
       if (phase === "deleted" || phase === "deleting")
@@ -145,8 +144,15 @@ export async function runPreview(action, input, filename, providers) {
       assertOwner(kind, existing, id);
       if (phase !== "ready") save(kind, "ready", existing.id);
     }
+    // An existing state may predate revision verification. Pin it only after a successful probe.
+    db.exec("CREATE TABLE IF NOT EXISTS verified_preview(singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision TEXT NOT NULL)");
+    const verified = db.prepare("SELECT revision FROM verified_preview WHERE singleton=1").get();
     const health = await providers.service.check(name, resources.service.id, owner, resources.neon.id);
-    return { ...report(unchanged ? "unchanged" : "applied"), health };
+    if (typeof health?.revision !== "string" || !health.revision) throw new PreviewStateError("Missing verified Cloud Run revision.");
+    if (verified && verified.revision !== health.revision)
+      throw new PreviewStateError("The serving revision differs from the verified preview. Inspect the Cloud Run service before retrying.");
+    if (!verified) db.prepare("INSERT INTO verified_preview VALUES(1,?)").run(health.revision);
+    return { ...report(verified ? "unchanged" : "applied"), health };
   } finally {
     try {
       db?.close();

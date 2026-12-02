@@ -77,6 +77,24 @@ test("unresolved creates retain durable intent and cannot be replayed or declare
   assert.deepEqual(calls, ["ambiguous"]);
 });
 
+test("pins the first verified revision after a failed probe and rejects replacement revisions", async (t) => {
+  const { providers, run, calls } = await fixture(t);
+  const check = providers.service.check;
+  providers.service.check = async () => {
+    throw new Error("health request interrupted");
+  };
+  await assert.rejects(run("apply"), /health request interrupted/);
+  assert.equal((await run("plan")).resources.service.phase, "ready");
+
+  providers.service.check = check;
+  assert.equal((await run("apply")).status, "applied");
+  providers.service.check = async (...args) => ({ ...(await check(...args)), revision: "replacement" });
+  await assert.rejects(run("apply"), /differs from the verified preview/);
+  providers.service.check = check;
+  assert.equal((await run("apply")).status, "unchanged");
+  assert.deepEqual(calls, ["neon.create", "service.create"]);
+});
+
 test("a fresh name collision and a replacement resource cannot be adopted or destroyed", async (t) => {
   const { run, providers, calls } = await fixture(t);
   const find = providers.neon.find;
