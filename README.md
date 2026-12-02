@@ -29,6 +29,10 @@ Capsule does not pretend these providers are the same. Adapters declare a suppor
 
 Use a provider SDK directly when you build for one provider and need its full native API. Use Capsule when an agent platform, CI system, preview controller, or internal tool has to operate across providers and prove what happened. The longer argument lives in the [manifesto](docs/manifesto.md) and the [comparison](docs/comparison.md) (including how Capsule differs from ComputeSDK, Terraform/Pulumi, Nitric/Encore, and plain provider SDKs).
 
+## Infrastructure as code example
+
+[Deploy a Neon-backed Cloud Run API with Terraform](examples/resumable-preview/terraform/README.md). Capsule provides the preview app and verifies the deployed revision and database branch. A credential-free plan test checks that an image rollout updates only the Cloud Run service.
+
 ## How Capsule Works
 
 Every operation through Capsule follows a governed path:
@@ -289,6 +293,10 @@ capsule preview create --config-file preview.json --cleanup-file .capsule/previe
 Until the npm release, `capsule` here means `node packages/cli/dist/index.js` run from the repository root after `pnpm build`; `examples` reads the workspace from the working directory. `capsule init` scaffolds a `capsule.config.json`. Commands read it from the working directory and apply its `adapter`, `receipts.path`, and `policyFile` when the matching flag is not passed; explicit flags always override the config file. The scaffolded policy sets `secrets.allowed` to `[]`, which denies every environment key by default until you add keys to it.
 
 The selected policy (`--policy-file`, or `policyFile` from the config) is enforced on every execution command, including each preview child, not only by `capsule policy explain`. A policy file that is missing or malformed fails before any provider is created. An unknown adapter name from a flag or the config fails and lists the valid names; only an omitted adapter falls back to Docker. The `neon` commands select Neon when no adapter is set and reject a contradictory `--adapter` or config adapter instead of rerouting.
+
+Use a [Docker sandbox JSON file](docs/cli.md#run-a-docker-sandbox-from-json) to run one command inside a request-owned container. Use a [Kubernetes Job JSON file](docs/cli.md#submit-a-kubernetes-job-from-json) to submit batch work to a selected namespace. Use a [Lambda invocation JSON file](docs/cli.md#invoke-an-existing-lambda-function-from-json) to invoke an existing function.
+
+Cloud Run, Azure Container Apps, ECS, and Kubernetes support [schema-driven service deployment](docs/cli.md#deploy-a-service-from-json). Get the provider's JSON Schema with `capsule service schema --adapter <name> --json`, write a deployment file, and pass it to `capsule service deploy --config-file`.
 
 ## Packages
 

@@ -1,0 +1,15 @@
+{
+  "name": "@capsule-sdk/example-resumable-preview",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test verify-terraform.test.mjs"
+  },
+  "dependencies": {
+    "@capsule-sdk/core": "workspace:*",
+    "google-auth-library": "^10.6.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

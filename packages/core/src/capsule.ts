@@ -874,7 +874,11 @@ export class Capsule {
     return {
       handle: sandbox.handle,
       exec: async (spec: ExecSpec) => {
+        spec.signal?.throwIfAborted();
         this.require("sandbox.exec");
+        if (spec.signal && !this.options.adapter.sandbox?.supportsExecAbort) {
+          throw new UnsupportedCapabilityError("sandbox.exec", "Choose an adapter that supports aborting sandbox commands.");
+        }
         const startedAt = new Date();
         const policyInput = {
           env: spec.env,
