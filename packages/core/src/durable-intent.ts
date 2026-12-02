@@ -22,3 +22,16 @@ export async function claimIntent(path: string, key: string, fingerprint: string
     db.close();
   }
 }
+
+/** Read an existing sandbox ownership claim without reserving a new create. */
+export async function sandboxIntentOwner(path: string, idempotencyKey: string): Promise<string | undefined> {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { sha256 } = await import("./artifacts.js");
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const row = db.prepare("SELECT owner FROM capsule_deploy_intents_v1 WHERE key=?").get(`sandbox:${sha256(idempotencyKey)}`);
+    return typeof row?.owner === "string" ? row.owner : undefined;
+  } finally {
+    db.close();
+  }
+}
