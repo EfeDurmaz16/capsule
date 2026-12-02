@@ -76,3 +76,18 @@ The first successful apply returns `status: "applied"`, the provider resource ID
 ## Verify locally
 
 After building the packages, run `pnpm --dir "$PREVIEW" test`. The process-crash acceptance uses Bun and PostgreSQL tools (`initdb`, `pg_ctl`, `psql`) on PATH. It calls the production CLI entry function in fresh processes, substitutes loopback provider endpoints and invoker credentials, and queries real PostgreSQL. Run `bash "$PREVIEW/app/smoke.sh"` to test the container's health and database-failure responses with Docker. A managed-provider run requires the credentials and image above.
+
+### Retain a failed preview for debugging
+
+After applying, use `node run.mjs retain CONFIG.json STATE.sqlite` to record a
+one-hour debug window. The returned `expiresAt` is Unix time in milliseconds.
+Repeated calls preserve the original deadline. Reopen the same state with
+`apply` during the window to reconcile creation and verify the serving revision.
+
+Schedule `node run.mjs reap CONFIG.json STATE.sqlite` against durable state with
+the original provider permissions. Run it periodically and retry failures.
+Reap skips previews without a debug window and waits for its recorded deadline
+before performing the same ownership-checked teardown as `destroy`. Use
+`destroy` for immediate cleanup. An offline scheduler delays actual deletion.
+The zero remaining count covers the owned service and branch tracked in this
+journal. Provider billing and unrelated account resources are outside its scope.
