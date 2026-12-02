@@ -51,8 +51,14 @@ export async function recoverableDeploy(
   let promotion: string | undefined;
   if (resolvePromotion) {
     const grant = await resolvePromotion(spec.idempotencyKey);
-    if (!grant?.id?.trim() || grant.image !== spec.image || grant.provider !== provider ||
-        grant.scope !== scope || grant.serviceName !== spec.name || spec.source !== undefined) {
+    if (
+      !grant?.id?.trim() ||
+      grant.image !== spec.image ||
+      grant.provider !== provider ||
+      grant.scope !== scope ||
+      grant.serviceName !== spec.name ||
+      spec.source !== undefined
+    ) {
       throw new Error("No matching service promotion approval for this image and target.");
     }
     promotion = grant.id;

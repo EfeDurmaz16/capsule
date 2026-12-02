@@ -552,6 +552,7 @@ Exports:
 - `ServiceDeployment` (interface)
 - `ServiceLogsResult` (interface)
 - `ServiceLogsSpec` (interface)
+- `ServicePromotionGrant` (interface)
 - `ServiceStatus` (type)
 - `ServiceStatusResult` (interface)
 - `ServiceStatusSpec` (interface)

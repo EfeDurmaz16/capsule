@@ -113,11 +113,12 @@ test("a trusted promotion binds a winner and target before any adapter call, inc
   const f = fixture(onTestFinished);
   const grant = { id: "release-1", image: spec.image!, provider: "test", scope: "test-scope", serviceName: "api" };
   const resolve = vi.fn(async (_key: string): Promise<typeof grant | null> => grant);
-  const deploy = (request = spec) => new Capsule({
-    adapter: f.adapter,
-    deploymentStatePath: f.state,
-    resolveServicePromotion: resolve
-  }).service.deploy(request);
+  const deploy = (request = spec) =>
+    new Capsule({
+      adapter: f.adapter,
+      deploymentStatePath: f.state,
+      resolveServicePromotion: resolve
+    }).service.deploy(request);
   const validate = vi.fn();
   f.service.recovery!.validate = validate;
   await expect(new Capsule({ adapter: f.adapter, resolveServicePromotion: resolve }).service.deploy(spec)).rejects.toThrow(/durable/);
