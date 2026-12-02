@@ -75,3 +75,24 @@ const deployment = await capsule.service.deploy({
 The SDK commits the intent before sending create. On replay it looks up the service through the configured provider and checks its ownership, image and revision before returning ready. A verified service that is still rolling out returns `deploying`; repeat the call to check its progress. The SDK manages the ownership labels, SQLite queries and provider-specific checks. Both targets use this [entry point](deploy.mjs).
 
 Retain the state file on durable local storage between processes. When intent exists but the provider has no matching service (including a crash before create was sent), replay observes without issuing another create. Inspect that deployment before starting another. A key identifies one immutable creation request within that file. Use `service.update` for a new rollout on an existing service. Stopping the emulator discards its simulated services. The previous example-only SQLite format is rejected to prevent an accidental second create.
+
+## Run a deploy from an HTTP backend
+
+With the emulator already running, start the [local backend](deploy-backend.mjs) in the example directory. Use the same provider config as the emulator.
+
+```sh
+config=cloud-run.json
+state=$(mktemp -d)/deploy.sqlite
+node deploy-backend.mjs "$config" "$state" "$(cat emulator.url)" 8081
+```
+
+From a separate terminal, send the same request twice. Keep the key and state path for the lifetime of this logical deployment.
+
+```sh
+curl --fail -X POST -H 'Idempotency-Key: api-release-1' http://127.0.0.1:8081/deploy
+curl --fail -X POST -H 'Idempotency-Key: api-release-1' http://127.0.0.1:8081/deploy
+```
+
+The backend owns the SDK call and keeps awaiting it if the HTTP client disconnects. The client can repeat the call with the same key to get the service status. The state journal lets a later process observe an accepted create while the provider retains the service. A process exit ends the in-process operation and recovery of an unresolved create still requires a replay. The example server only listens on loopback.
+
+The backend tests wait for each emulator to accept CreateService, hold the provider response, disconnect the HTTP client, and then release the provider response. They check the original SDK call reaches ready after disconnect and that replay returns the same service and revision with one create request.
