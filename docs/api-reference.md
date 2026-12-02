@@ -688,7 +688,9 @@ Exports:
 - `flyCapabilities` (const)
 - `FlyClient` (class)
 - `FlyClientOptions` (interface)
+- `FlyMachineReadiness` (interface)
 - `FlyRequestOptions` (interface)
+- `probeFlyMachine` (function)
 
 ## @capsule-sdk/gce
 

@@ -1,0 +1,9 @@
+{
+  "provider": "ecs",
+  "image": "example.invalid/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "region": "us-east-1",
+  "cluster": "demo",
+  "taskDefinition": "arn:aws:ecs:us-east-1:000000000000:task-definition/demo:1",
+  "containerName": "api",
+  "subnets": ["subnet-example"]
+}

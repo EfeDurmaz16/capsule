@@ -91,6 +91,9 @@ jobs:
           psql --version
           pnpm --dir examples/resumable-preview test
 
+      - name: Recover interrupted Cloud Run and ECS deployments on loopback
+        run: node --test examples/dual-deploy/*.test.mjs
+
       - name: Docker sandbox reconnect against the Engine fixture
         run: node --test examples/sandbox-docker/reconnect.test.mjs
 
@@ -239,3 +242,6 @@ jobs:
 
       - name: Docker smoke
         run: pnpm bridge:docker-smoke --image "$SMOKE_IMAGE" --execs 5 --require
+
+      - name: Test the packed SDK from a clean Docker consumer
+        run: bash scripts/packed-docker-consumer.sh

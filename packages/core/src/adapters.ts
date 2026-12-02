@@ -69,6 +69,8 @@ import type { ResidualAdapter } from "./residuals.js";
 import type { PolicyDecision, PolicyInput } from "./policy.js";
 
 export interface AdapterContext {
+  /** Set by the SDK only when creating a service from its durable intent. */
+  deploymentOwner?: string;
   receipts: boolean;
   policy: CapsulePolicy;
   supportLevel(path: string): import("./types.js").SupportLevel;
@@ -98,6 +100,15 @@ export interface JobAdapter {
 }
 
 export interface ServiceAdapter {
+  /** Enables durable deploy retries. deploy must be create-only when the reserved ownership label is present. */
+  recovery?: {
+    /** Stable provider account, endpoint and target configuration identity. */
+    scope: string;
+    ownerLabel: string;
+    validate?(spec: DeployServiceSpec, context: AdapterContext): Promise<void>;
+    /** Read-only. Verify ownership and the requested revision before returning ready. */
+    observe(spec: DeployServiceSpec, owner: string, context: AdapterContext): Promise<ServiceDeployment | null>;
+  };
   deploy(spec: DeployServiceSpec, context: AdapterContext): Promise<ServiceDeployment>;
   status?(spec: ServiceStatusSpec, context: AdapterContext): Promise<ServiceStatusResult>;
   update?(spec: UpdateServiceSpec, context: AdapterContext): Promise<ServiceDeployment>;
