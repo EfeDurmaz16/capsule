@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
 import {
   AdapterExecutionError,
@@ -134,11 +135,11 @@ describe("daytona adapter", () => {
     expect(result.stdout).toContain("node");
     expect(store.receipts.find((receipt) => receipt.type === "sandbox.create")?.metadata).toMatchObject({
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1"
+      adapterVersion: manifest.version
     });
     expect(result.receipt?.metadata).toMatchObject({
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1"
+      adapterVersion: manifest.version
     });
     expect(store.receipts.map((receipt) => receipt.type)).toEqual([
       "sandbox.create",

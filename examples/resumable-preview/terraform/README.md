@@ -1,6 +1,6 @@
 # Deploy a database-backed API with Terraform
 
-This root module creates three resources: a Neon branch from an existing parent, a writable endpoint on that branch, and a private Cloud Run service running the [preview app](../app). Terraform owns their lifecycle. Capsule verifies the running API against Terraform's expected branch and revision. Use separate resource names and state for the [SQLite recovery experiment](../README.md).
+This root module creates three resources: a Neon branch from an existing parent, a writable endpoint on that branch, and a private Cloud Run service running the [preview app](../app). Terraform owns provisioning, updates, and cleanup. Capsule supplies the preview app and a read-only verifier. The verifier authenticates to the private Cloud Run service and checks that the serving revision is querying the expected Neon branch. Use Terraform's state and import workflow for interrupted infrastructure changes. Use separate resource names and state for the [SQLite recovery experiment](../README.md).
 
 ## Inspect the module locally
 

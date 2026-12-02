@@ -79,6 +79,8 @@ export interface AdapterContext {
 }
 
 export interface SandboxAdapter {
+  /** Set only when sandboxes created or attached by this adapter honor ExecSpec.signal. */
+  supportsExecAbort?: boolean;
   create(spec: CreateSandboxSpec, context: AdapterContext): Promise<Sandbox>;
   /**
    * Optional: a handle for an existing sandbox, without changing provider state. Adapters that can
@@ -145,6 +147,8 @@ export interface CapsuleAdapter {
   name: string;
   provider: string;
   capabilities: CapabilityMap;
+  /** The adapter is connected to a provider HTTP emulator for this instance. */
+  evidence?: "provider-http";
   raw?: unknown;
   sandbox?: SandboxAdapter;
   job?: JobAdapter;

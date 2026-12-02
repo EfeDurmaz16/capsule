@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { describe, expect, test } from "vitest";
 import {
   AdapterExecutionError,
@@ -120,7 +121,7 @@ describe("azure container apps adapter", () => {
       providerApiVersion: "2025-07-01",
       providerRegion: "eastus",
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1"
+      adapterVersion: manifest.version
     });
     expect(calls[0]?.url).toBe(
       "https://management.azure.com/subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.App/containerApps/api?api-version=2025-07-01"
@@ -166,7 +167,7 @@ describe("azure container apps adapter", () => {
       providerApiVersion: "2025-07-01",
       providerRegion: "eastus",
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1"
+      adapterVersion: manifest.version
     });
     expect(calls.map((call) => [call.init.method, call.url])).toEqual([
       ["GET", "https://management.azure.com/subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.App/jobs/smoke?api-version=2025-07-01"],

@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
 import { AdapterExecutionError, Capsule, ProviderAuthError, ProviderRetryableError, runAdapterContract } from "@capsule-sdk/core";
 import { InvokeCommand } from "@aws-sdk/client-lambda";
@@ -83,7 +84,7 @@ describe("lambda adapter", () => {
       providerApiVersion: "2015-03-31",
       providerRegion: "us-east-1",
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1",
+      adapterVersion: manifest.version,
       statusCode: 200,
       functionName: "capsule-worker",
       qualifier: "live",
