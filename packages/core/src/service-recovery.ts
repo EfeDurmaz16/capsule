@@ -6,7 +6,7 @@ import type { AdapterContext, ServiceAdapter } from "./adapters.js";
 import { sha256 } from "./artifacts.js";
 import { canonicalJson } from "./canonical.js";
 import { UnsupportedCapabilityError } from "./errors.js";
-import type { DeployServiceSpec, ServiceDeployment } from "./types.js";
+import type { DeployServiceSpec, ServiceDeployment, ServicePromotionGrant } from "./types.js";
 
 async function claimIntent(path: string, key: string, fingerprint: string) {
   const { DatabaseSync } = await import("node:sqlite");
@@ -36,7 +36,8 @@ export async function recoverableDeploy(
   spec: DeployServiceSpec,
   job: string | undefined,
   ownedSpec: () => DeployServiceSpec,
-  context: AdapterContext
+  context: AdapterContext,
+  resolvePromotion?: (key: string) => Promise<ServicePromotionGrant | null>
 ): Promise<ServiceDeployment> {
   const recovery = service.recovery;
   if (!recovery) throw new UnsupportedCapabilityError("service.deploy", "This adapter does not support durable deployment recovery.");
@@ -46,7 +47,17 @@ export async function recoverableDeploy(
   if (Object.hasOwn(spec.labels ?? {}, recovery.ownerLabel)) throw new Error("The deployment owner label is reserved for Capsule.");
 
   const { approval: _approval, ...desired } = spec;
-  const fingerprint = sha256(canonicalJson({ provider, scope: recovery.scope, job, desired }));
+  const scope = recovery.scope;
+  let promotion: string | undefined;
+  if (resolvePromotion) {
+    const grant = await resolvePromotion(spec.idempotencyKey);
+    if (!grant?.id?.trim() || grant.image !== spec.image || grant.provider !== provider ||
+        grant.scope !== scope || grant.serviceName !== spec.name || spec.source !== undefined) {
+      throw new Error("No matching service promotion approval for this image and target.");
+    }
+    promotion = grant.id;
+  }
+  const fingerprint = sha256(canonicalJson({ provider, scope, job, desired, ...(promotion && { promotion }) }));
   await recovery.validate?.(spec);
   const intent = await claimIntent(path, sha256(spec.idempotencyKey), fingerprint);
   let created: ServiceDeployment | undefined;

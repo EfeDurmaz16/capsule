@@ -517,6 +517,15 @@ export interface JobLogsResult {
   metadata?: Record<string, unknown>;
 }
 
+/** Trusted approval for promoting one immutable service image to one recovery target. */
+export interface ServicePromotionGrant {
+  readonly id: string;
+  readonly image: string;
+  readonly provider: string;
+  readonly scope: string;
+  readonly serviceName: string;
+}
+
 export interface DeployServiceSpec {
   name: string;
   image?: string;
