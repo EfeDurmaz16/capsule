@@ -80,6 +80,9 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Recover interrupted Cloud Run and ECS deployments on loopback
+        run: node --test examples/dual-deploy/*.test.mjs
+
       - name: Verify the Terraform health probe against a local response fixture
         run: pnpm --dir examples/resumable-preview test
 

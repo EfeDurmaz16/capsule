@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import manifest from "../package.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
 import { AdapterExecutionError, Capsule, PolicyViolationError, runAdapterContract } from "@capsule-sdk/core";
@@ -8,6 +11,36 @@ function response(body: unknown, status = 200): Response {
 }
 
 describe("cloud-run adapter", () => {
+  it("rejects denied secret references before reserving a durable create or observing a service", async ({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), "capsule-secret-intent-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, "intent.sqlite");
+    let requests = 0;
+    const capsule = new Capsule({
+      adapter: cloudRun({
+        projectId: "test-project",
+        location: "us-central1",
+        accessToken: "fixture",
+        fetch: async () => {
+          requests++;
+          return response({}, 404);
+        }
+      }),
+      deploymentStatePath: path,
+      policy: { secrets: { allowed: ["SAFE"] } }
+    });
+    await expect(
+      capsule.service.deploy({
+        name: "api",
+        image: "example@sha256:" + "a".repeat(64),
+        idempotencyKey: "deploy-one",
+        providerOptions: { secretEnv: { DENIED: { secret: "service-token", version: "1" } } }
+      })
+    ).rejects.toBeInstanceOf(PolicyViolationError);
+    expect(requests).toBe(0);
+    expect(existsSync(path)).toBe(false);
+  });
+
   it("runs the shared adapter contract suite", async () => {
     await runAdapterContract(cloudRun({}));
   });

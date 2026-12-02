@@ -82,6 +82,7 @@ export interface CloudRunCondition {
 
 export interface CloudRunService {
   name: string;
+  labels?: Record<string, string>;
   etag?: string;
   template?: { containers?: unknown };
   uri?: string;
