@@ -192,7 +192,10 @@ describe("M1 audit regressions: cloud-run", () => {
 
     it("keeps a terminal failure as a failure", async () => {
       const { capsule } = deleteCapsule([{ name: "projects/p/locations/l/operations/delete", done: true, error: { code: 9, message: "precondition" } }]);
-      await expect(capsule.service.delete({ id: "s" })).rejects.toThrow(/precondition/);
+      await expect(capsule.service.delete({ id: "s" })).rejects.toMatchObject({
+        message: "Cloud Run service deletion failed.",
+        cause: { operation: { error: { code: 9 } } }
+      });
     });
   });
 

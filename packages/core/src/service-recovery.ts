@@ -64,7 +64,7 @@ export async function recoverableDeploy(
     promotion = grant.id;
   }
   const fingerprint = sha256(canonicalJson({ provider, scope, job, desired, ...(promotion && { promotion }) }));
-  await recovery.validate?.(spec);
+  await recovery.validate?.(spec, context);
   const intent = await claimIntent(path, sha256(spec.idempotencyKey), fingerprint);
   let created: ServiceDeployment | undefined;
   const startedAt = new Date();

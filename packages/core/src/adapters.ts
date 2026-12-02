@@ -81,6 +81,8 @@ export interface AdapterContext {
 }
 
 export interface SandboxAdapter {
+  /** Set only when sandboxes created or attached by this adapter honor ExecSpec.signal. */
+  supportsExecAbort?: boolean;
   create(spec: CreateSandboxSpec, context: AdapterContext): Promise<Sandbox>;
   /**
    * Optional: a handle for an existing sandbox, without changing provider state. Adapters that can
@@ -103,7 +105,7 @@ export interface ServiceAdapter {
     /** Stable provider account, endpoint and target configuration identity. */
     scope: string;
     ownerLabel: string;
-    validate?(spec: DeployServiceSpec): Promise<void>;
+    validate?(spec: DeployServiceSpec, context: AdapterContext): Promise<void>;
     /** Read-only. Verify ownership and the requested revision before returning ready. */
     observe(spec: DeployServiceSpec, owner: string, context: AdapterContext): Promise<ServiceDeployment | null>;
   };
