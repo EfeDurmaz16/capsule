@@ -176,3 +176,45 @@ test("backs the C5 deploy callback without persisting either bearer", async () =
     store.close();
   }
 });
+
+test("revocation fences pending grants across reopen before broker or provider access", async () => {
+  const { path } = fixture();
+  const grant = { ...binding, expiresAtMs: Date.now() + 60_000 };
+  const issuer = new CustomerDeployGrantStore(path);
+  try {
+    issuer.seed(grant);
+    for (const key of ["tenantId", "subject", "serviceId"] as const) {
+      expect(issuer.revoke({ ...claim, [key]: "other" })).toBe(false);
+    }
+    expect(issuer.revoke(claim)).toBe(true);
+    expect(issuer.revoke(claim)).toBe(false);
+  } finally {
+    issuer.close();
+  }
+  const store = new CustomerDeployGrantStore(path);
+  const getBrokerAuthorization = vi.fn(async () => "Bearer test");
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  try {
+    const deploy = (tenantId: string, grantId: string) =>
+      deployCustomerCloudRun(
+        new Request("https://caller.example"),
+        { grantId, serviceId: binding.serviceId },
+        {
+          authenticate: async () => ({ tenantId, subject: binding.subject }),
+          claimGrant: async (input) => store.claim(input),
+          getBrokerAuthorization,
+          fetch
+        }
+      );
+    store.seed({ ...grant, id: "replacement" });
+    await expect(deploy(binding.tenantId, binding.id)).resolves.toEqual({ status: "rejected" });
+    await expect(deploy("other", "replacement")).resolves.toEqual({ status: "rejected" });
+    expect(getBrokerAuthorization).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    const replacement = { ...claim, grantId: "replacement" };
+    expect(store.claim(replacement)?.id).toBe("replacement");
+    expect(store.revoke(replacement)).toBe(false);
+  } finally {
+    store.close();
+  }
+});
