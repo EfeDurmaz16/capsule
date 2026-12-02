@@ -113,8 +113,7 @@ export async function runPreview(action, input, filename, providers, { now = Dat
       db.prepare("INSERT OR IGNORE INTO debug_retention VALUES(1,?)").run(deadline);
       return { ...report("retained"), expiresAt: deadline };
     }
-    if (action === "apply" && expiresAt !== undefined && timestamp >= expiresAt)
-      throw new PreviewStateError("Debug retention expired. Run reap.");
+    if (action === "apply" && expiresAt !== undefined && timestamp >= expiresAt) throw new PreviewStateError("Debug retention expired. Run reap.");
     if (action === "reap" && expiresAt === undefined) return report("no-retention");
     if (action === "reap" && timestamp < expiresAt) return { ...report("retained"), expiresAt };
     if (action === "destroy" || action === "reap") {
