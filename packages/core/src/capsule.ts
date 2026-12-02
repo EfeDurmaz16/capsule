@@ -3,6 +3,7 @@ import { PolicyViolationError, UnsupportedCapabilityError } from "./errors.js";
 import { explainSupportLevel, supportLevel, supports, type CapabilityPath } from "./capabilities.js";
 import { evaluatePolicy, mergeTimeout, redactError, redactSensitiveText, type PolicyInput } from "./policy.js";
 import { createReceipt } from "./receipts.js";
+import { recoverableDeploy } from "./service-recovery.js";
 import { capsuleOperationTag } from "./idempotency.js";
 import { activeTraceFrame, inSpan, traceDigest, traceReceipt, type CapsuleTrace, type SpanAttributes } from "./tracing.js";
 import {
@@ -64,6 +65,8 @@ import type { ExecSpec, Sandbox, SandboxDestroyOptions } from "./types.js";
 
 export interface CapsuleOptions {
   adapter: CapsuleAdapter;
+  /** Local, durable SQLite file for service.deploy intents. Each deployment requires a stable idempotencyKey. */
+  deploymentStatePath?: string;
   policy?: CapsulePolicy;
   receipts?: boolean;
   receiptPersistence?: ReceiptPersistenceMode;
@@ -318,8 +321,11 @@ export class Capsule {
     };
 
     this.service = {
-      deploy: async (spec: DeployServiceSpec) => {
+      deploy: async (input: DeployServiceSpec) => {
         this.require("service.deploy");
+        const path = this.options.deploymentStatePath;
+        // A durable intent, its approval and the eventual create must all refer to the same request.
+        const spec = path === undefined ? input : structuredClone(input);
         const policyInput = {
           env: spec.env,
           approval: spec.approval,
@@ -327,13 +333,15 @@ export class Capsule {
           resource: approvalResource("service", { name: spec.name })
         };
         this.evaluateOperationPolicy("service.deploy", policyInput);
-        if (!this.options.adapter.service) {
-          throw new UnsupportedCapabilityError("service.deploy");
-        }
-        return this.withContext((context) => this.options.adapter.service!.deploy(this.owned(spec), context), {
-          ...policyInput,
-          receiptScopes: receiptScope("service.deploy", "service.deploy")
-        });
+        const { service, provider } = this.options.adapter;
+        if (!service) throw new UnsupportedCapabilityError("service.deploy");
+        return this.withContext(
+          (context) =>
+            path === undefined
+              ? service.deploy(this.owned(spec), context)
+              : recoverableDeploy(path, provider, service, spec, this.options.owner?.job, () => this.owned(spec), context),
+          { ...policyInput, receiptScopes: receiptScope("service.deploy", "service.deploy") }
+        );
       },
       status: async (spec: ServiceStatusSpec) => {
         this.require("service.status");
