@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { describe, expect, test } from "vitest";
 import { Capsule } from "@capsule-sdk/core";
 import { liveResourceMetadata, liveTest, providerLiveTestGate } from "@capsule-sdk/test-utils";
@@ -43,7 +44,7 @@ describe("neon live smoke", () => {
         expect(branch.receipt?.metadata).toMatchObject({
           providerApiVersion: "v2",
           runtimeVersion: process.version,
-          adapterVersion: "0.1.1"
+          adapterVersion: manifest.version
         });
         expect(branch.receipt?.policy.notes).toContain(
           process.env.NEON_DATABASE && process.env.NEON_ROLE

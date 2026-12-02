@@ -20,7 +20,7 @@ pnpm release:audit
 3. `pnpm pack` for every public package, with a packed size budget and a tarball contents check (package metadata and `dist` output only; no tests, fixtures, sources or env files);
 4. install smoke in a temporary fixture using the packed tarballs;
 5. package-name import smoke for every packed package;
-6. `@capsule-sdk/cli` bin smoke through `pnpm exec capsule capabilities`.
+6. `@capsule-sdk/cli` bin smoke through `pnpm exec capsule capabilities` and the Neon model and provider HTTP scenarios that load the packed runners.
 
 Before the first publish, verify manually with the npm account that will publish Capsule:
 
@@ -28,7 +28,7 @@ Before the first publish, verify manually with the npm account that will publish
 2. The publishing account has owner or maintainer permission for `@capsule-sdk`.
 3. Every intended public `@capsule-sdk/*` package name (ai, azure, bridge-worker, cli, cloud-run, cloudflare, core, daytona, docker, e2b, ec2, ecs, fly, gce, kubernetes, lambda, mock, modal, neon, presets, preview, store-jsonl, store-sqlite, vercel) is available under it.
 4. Two-factor authentication and npm provenance requirements match the release workflow.
-5. `NPM_TOKEN` is an automation token scoped to the organization/packages and stored only in GitHub Actions secrets.
+5. For token-based publication, set the GitHub Actions secret `NPM_TOKEN` to a granular access token with read/write publish access to the `@capsule-sdk` scope and Bypass 2FA enabled. An organization-management grant alone cannot publish a package. The release step lets Changesets configure npm authentication. npm plans to retire direct granular-token publication in January 2027. [npm access token rules](https://docs.npmjs.com/about-access-tokens/)
 6. The first release PR from Changesets is reviewed before publishing.
 
 After publication, update README badges and install text to reflect actual npm availability.
@@ -40,6 +40,27 @@ The `Release` workflow runs on every push to `main`. While unreleased changesets
 ### Provenance check limits
 
 `pnpm release:provenance` (`scripts/verify-published-provenance.mjs`) is a presence-only check. A package passes only when its registry `dist.attestations` names the npm attestations URL for the exact `name@version` and a SLSA provenance predicate type. Registry signatures are reported separately and never pass on their own. The script does not verify the attestation cryptographically and does not check the source repository or ref identity. Use `npm audit signatures` and the attestation bundle itself for that verification.
+
+### Packed provider conformance
+
+Run the full emulator catalog against the installed release candidate in a separate npm project. From a built, versioned release checkout:
+
+```sh
+script="$PWD/scripts/provider-http-pack-smoke.mjs"
+archives="$(mktemp -d)"
+consumer="$(mktemp -d)"
+pnpm --filter-prod '@capsule-sdk/cli...' pack --pack-destination "$archives"
+(
+  cd "$consumer"
+  npm init -y
+  npm install --ignore-scripts "$archives"/*.tgz
+)
+node "$script" "$consumer" --json > provider-conformance.json
+```
+
+The last command uses the macOS loopback sandbox automatically. On Linux, run it inside a container launched with `--network none`, or a network namespace with only loopback. Mount the script and consumer directory into the container, use a compatible Node.js version and include the Docker CLI on `PATH` for the Docker HTTP scenario. The runner checks that the outbound probe is denied before importing the installed SDK or invoking a scenario.
+
+The JSON report identifies the installed CLI and core versions, the CLI binary SHA-256, the adapter versions and the operating environment. Each provider has separate results for `model` and `provider-http`. The latter lists the exercised operations, request count, verified receipt count and cleanup outcome. Every `live` entry is `not-run`. The fingerprint identifies the tested CLI binary. Use the preserved npm lockfile to reproduce third-party dependency resolution, and the provenance check below for registry attestations.
 
 ## Rollback
 

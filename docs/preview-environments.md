@@ -1,5 +1,7 @@
 # Preview Environments
 
+For a Terraform-managed preview, see the [Neon and Cloud Run root module](../examples/resumable-preview/terraform/README.md).
+
 A preview environment is a composition primitive.
 
 Typical flow:
@@ -19,6 +21,8 @@ Capsule should let providers and framework maintainers model their preview orche
 `@capsule-sdk/preview` is the composition package for the second case. It accepts explicit `Capsule` instances per resource, so an environment can combine a Neon branch, a Cloud Run service, a Cloudflare Worker, and a smoke-test job without pretending they share one provider model.
 
 Production preview plans should set `requireRealProviders: true`. When that flag is enabled, `@capsule-sdk/preview` rejects adapters whose `raw()` escape hatch declares `{ mock: true }`. Demo and documentation flows can opt in to mock composition with `allowMockProviders: true`, but that mode is explicit and should never be treated as provider completion.
+
+`requireRealProviders: true` also rejects adapters marked with `evidence: "provider-http"` before provisioning starts. The mock-only demo override leaves this check in force.
 
 The package records a resource graph containing service, edge, database, and job resources. Cleanup walks that graph in reverse dependency order and reports partial cleanup failures instead of hiding successfully cleaned resources.
 
