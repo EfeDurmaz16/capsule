@@ -12,9 +12,7 @@ test("a packed SDK consumer runs a sandbox and removes its container", async () 
   });
   const image = process.env.SMOKE_IMAGE ?? "busybox:1.36.1";
   const sandbox = await sdk.sandbox.create({ image });
-  const containers = () => execFileSync("docker", [
-    "ps", "--all", "--quiet", "--no-trunc", "--filter", `id=${sandbox.handle.id}`
-  ], { encoding: "utf8" }).trim();
+  const containers = () => execFileSync("docker", ["ps", "--all", "--quiet", "--no-trunc", "--filter", `id=${sandbox.handle.id}`], { encoding: "utf8" }).trim();
 
   try {
     assert.ok(containers(), "Docker must see the created container");
