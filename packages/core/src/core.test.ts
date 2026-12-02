@@ -2089,6 +2089,34 @@ describe("receipts", () => {
     });
   });
 
+  test("emulator capability inspection preserves unsupported and absent paths and leaves the provider declaration intact", () => {
+    const capsule = new Capsule({ adapter: { ...adapter, evidence: "provider-http" } });
+    const effective = capsule.capabilities();
+    expect(effective.sandbox?.exec).toBe("emulated");
+    expect(effective.job?.run).toBe("unsupported");
+    expect(effective.machine).toBeUndefined();
+    expect(effective.sandbox?.snapshot).toBeUndefined();
+    expect(adapter.capabilities.sandbox?.exec).toBe("native");
+  });
+
+  test("requires emulated support for provider HTTP receipts while retaining legacy receipt compatibility", () => {
+    const receipt = createReceipt({
+      type: "sandbox.exec",
+      provider: "test",
+      adapter: "test",
+      capabilityPath: "sandbox.exec",
+      supportLevel: "native",
+      startedAt: new Date()
+    });
+    expect(verifyReceipt(receipt).valid).toBe(true);
+    expect(verifyReceipt({ ...receipt, metadata: {} }).valid).toBe(true);
+    const marked = { ...receipt, metadata: { providerEvidence: "provider-http" } };
+    for (const supportLevel of ["native", "experimental", "unsupported"]) {
+      expect(verifyReceipt({ ...marked, supportLevel }).schema.errors).toContain('supportLevel must be "emulated".');
+    }
+    expect(verifyReceipt({ ...marked, supportLevel: "emulated" }).valid).toBe(true);
+  });
+
   test("exports a JSON Schema artifact for receipts", () => {
     const artifact = JSON.parse(readFileSync(new URL("../../../schemas/capsule-receipt.schema.json", import.meta.url), "utf8"));
     expect(artifact).toEqual(capsuleReceiptJsonSchema);

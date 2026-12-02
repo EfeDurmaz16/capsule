@@ -42,6 +42,12 @@ Caveat: local Docker is not safe for hostile untrusted code by default. `network
 
 Time limits: `sandbox.exec` `timeoutMs` and `bounds.deadlineMs` both kill the local docker CLI when they expire, and exec then throws `UnknownOutcomeError` with the output captured so far. Only the client stops; the process may keep running inside the container, so reconcile it (or destroy the sandbox) before retrying. `job.run` is bounded by `timeoutMs` alone and removes its container on timeout.
 
+Request cancellation: pass your web framework's request `AbortSignal` to `box.exec({ command, signal })`. See [the request-owned sandbox example](../examples/sandbox-docker/src/run-request.ts) for a helper that skips an already-aborted request and awaits `box.destroy()` in `finally`, even if the request has disconnected. Use this pattern with a sandbox dedicated to that request. If the request aborts during creation and creation succeeds, the helper skips exec and destroys the sandbox.
+
+An in-flight abort stops the local Docker client. Capsule reports `UnknownOutcomeError` with the sandbox ID because the command may still be running. Cleanup has its own timeout and inherits no request signal. The signal applies only while waiting for the command response. Adapter support must be explicit, and Docker is the first adapter to opt in.
+
+The [Effect v4 backend example](../examples/effect-docker/README.md) uses the same SDK operations and waits for cleanup in an Effect finalizer.
+
 ## E2B
 
 Status badges: [credentials: E2B_API_KEY] [cost risk: cloud sandbox runtime] [capabilities: sandbox native] [cleanup: sandbox.destroy]
@@ -235,16 +241,15 @@ Caveat: routes, versions, and rollback use real Workers APIs. Rollback needs the
 
 Status badges: [credentials: Google Cloud project, location, and auth] [cost risk: jobs, services, logs, and networking] [capabilities: job native, service native] [cleanup: `service.delete` for services, Google Cloud tooling for jobs]
 
-Set one Google credential path:
+Set the project and region:
 
 ```bash
 export GOOGLE_CLOUD_PROJECT=...
 export GOOGLE_CLOUD_RUN_LOCATION=us-central1
-export GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json
-# or GOOGLE_APPLICATION_CREDENTIALS_JSON=...
-# or GOOGLE_OAUTH_ACCESS_TOKEN=...
 export CAPSULE_LIVE_TESTS=1
 ```
+
+On a workstation, run `gcloud auth application-default login` to set up Application Default Credentials. On Google Cloud, Capsule can use an attached service account. You can also set `GOOGLE_APPLICATION_CREDENTIALS` to a credential file path or set `GOOGLE_OAUTH_ACCESS_TOKEN` to supply an explicit access token. [How Application Default Credentials works](https://docs.cloud.google.com/docs/authentication/application-default-credentials)
 
 Use the adapter directly:
 
@@ -255,7 +260,8 @@ import { cloudRun } from "@capsule-sdk/cloud-run";
 const capsule = new Capsule({
   adapter: cloudRun({
     projectId: process.env.GOOGLE_CLOUD_PROJECT,
-    location: process.env.GOOGLE_CLOUD_RUN_LOCATION
+    location: process.env.GOOGLE_CLOUD_RUN_LOCATION,
+    accessToken: process.env.GOOGLE_OAUTH_ACCESS_TOKEN
   }),
   receipts: true
 });
@@ -267,13 +273,40 @@ const job = await capsule.job.run({
 console.log(job.status, job.receipt);
 ```
 
-Credentials: `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_APPLICATION_CREDENTIALS_JSON`, `GOOGLE_OAUTH_ACCESS_TOKEN`, or an authenticated ADC environment; plus project and location.
+### Deploy a service with Secret Manager references
+
+Cloud Run uses the project's Compute Engine default service account as its runtime identity for this create path. That identity needs `roles/secretmanager.secretAccessor` on each referenced secret. Use Cloud Run tooling if the service needs a dedicated runtime identity. Give Capsule the secret name and version. Cloud Run resolves the value at instance startup. Pin a numeric version for repeatable deploys. For a secret in a different project, use `projects/PROJECT/secrets/SECRET` as the name.
+
+```ts
+import type { CloudRunServiceProviderOptions } from "@capsule-sdk/cloud-run";
+
+const image = "us-docker.pkg.dev/cloudrun/container/hello";
+const providerOptions = {
+  secretEnv: { API_TOKEN: { secret: "api-token", version: "3" } }
+} satisfies CloudRunServiceProviderOptions;
+
+const deployment = await capsule.service.deploy({ name: "capsule-api", image, providerOptions });
+```
+
+```bash
+capsule service deploy --adapter cloud-run --name capsule-api \
+  --image us-docker.pkg.dev/cloudrun/container/hello \
+  --secret-env API_TOKEN=api-token:3 --json
+```
+
+Repeat `--secret-env` for multiple variables. A variable name can appear once across `env` and `secretEnv`. If a Capsule policy sets `secrets.allowed`, it also checks the names of secret-backed variables.
+
+For an existing service, the SDK can add or change Secret Manager references in a separate call to `capsule.service.update({ id, providerOptions })`. Pass only `secretEnv` in `providerOptions`. Capsule reads the current configuration and updates the single container by environment variable name. Other entries, mounts, probes, and resource settings are preserved. Omitted references remain configured. Capsule requires a service `etag`, one image-based container pinned by SHA-256 digest, and an explicit `cpuIdle` value if the container specifies resources. Use Cloud Run tooling for removals, plaintext-to-secret conversion, multi-container services, and other container changes on a service with secret references.
+
+Cloud Run rejects a stale `etag` as HTTP 409. A connection loss during PATCH can return `UnknownOutcomeError` because Cloud Run may have accepted the update. Call `service.update` again with the same references to reread the template. If the references already match, Capsule returns the observed service status without sending a second PATCH. Use an explicit secret version to select different secret material. The retry path compares reference names and versions and does not force a new revision for a matching alias. [Cloud Run Service REST resource](https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.services) · [Google resource freshness validation](https://google.aip.dev/154)
+
+[Cloud Run secret configuration and permissions](https://docs.cloud.google.com/run/docs/configuring/services/secrets) · [Cloud Run service identities](https://docs.cloud.google.com/run/docs/securing/service-identity)
 
 Cleanup: `capsule.service.delete(...)` deletes a Cloud Run service and reports `deleted` only when the delete operation completes without error. With `waitForOperations: false`, or when the operation is still running after `operationDeadlineMs`, it throws `PendingOperationError` carrying the operation name. Jobs remain in the project unless you delete them through Google Cloud tooling.
 
 Options: `operationTimeoutMs` is the server-side wait sent with each `operations.wait` call; `operationDeadlineMs` (default `operationTimeoutMs`, else 300000) is the client budget across all waits; `operationPollIntervalMs` (default 1000); `requestTimeoutMs` (default 60000) bounds one HTTP request and its body; `maxResponseBytes` (default 32 MiB); `projectNumber` lets full resource names that use the numeric project number pass the scope check. Resource names outside the configured project and location are rejected before any request. Command healthchecks are rejected; path probes are supported.
 
-Caveat: IAM, public access, networking, logging, and billing are Google Cloud concerns delegated to Cloud Run. Service rollback moves 100% of traffic to one revision; partial traffic splits are rejected until Capsule has an explicit split-release contract.
+Caveat: IAM, public access, networking, logging, and billing are Google Cloud concerns delegated to Cloud Run. Service rollback moves 100% of traffic to one revision; partial traffic splits are rejected until Capsule has an explicit split-release contract. For service diagnostics, Capsule reports HTTP status, operation IDs and structured state and omits free-form provider errors that can echo supplied values. View detailed diagnostics in Google Cloud.
 
 ## Vercel
 
@@ -325,6 +358,8 @@ const job = await capsule.job.run({
 });
 console.log(job.status, job.receipt);
 ```
+
+Every port in a Kubernetes Service must have the same visibility. Omitted visibility is private. Use separate Services for public and private workloads.
 
 Credentials: Kubernetes client configuration, usually `KUBECONFIG`, in-cluster config, or default kubeconfig discovery.
 

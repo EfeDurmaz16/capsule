@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { describe, expect, test } from "vitest";
 import { AdapterExecutionError, Capsule, ProviderRetryableError, runAdapterContract } from "@capsule-sdk/core";
 import { neon } from "./index.js";
@@ -42,7 +43,7 @@ describe("neon adapter", () => {
     expect(branch.receipt?.metadata).toMatchObject({
       providerApiVersion: "v2",
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1"
+      adapterVersion: manifest.version
     });
     expect(calls[0]?.init.method).toBe("POST");
     expect(calls[0]?.init.headers).toMatchObject({ authorization: "Bearer test" });

@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
 import { AdapterExecutionError, Capsule, ProviderRetryableError, ProviderValidationError, defaultCaptureBounds, runAdapterContract } from "@capsule-sdk/core";
 import { kubernetes, kubernetesCapabilities } from "./index.js";
@@ -96,7 +97,7 @@ describe("kubernetes adapter", () => {
     expect(run.receipt?.metadata).toMatchObject({
       providerApiVersion: "batch/v1",
       runtimeVersion: process.version,
-      adapterVersion: "0.1.1",
+      adapterVersion: manifest.version,
       kubernetesName: "build-job",
       uid: "job-uid"
     });

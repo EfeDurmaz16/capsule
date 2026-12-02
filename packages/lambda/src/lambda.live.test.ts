@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { describe, expect, test } from "vitest";
 import { Capsule } from "@capsule-sdk/core";
 import { liveTest, providerLiveTestGate } from "@capsule-sdk/test-utils";
@@ -28,7 +29,7 @@ describe("lambda live smoke", () => {
         providerApiVersion: "2015-03-31",
         providerRegion: process.env.AWS_REGION,
         runtimeVersion: process.version,
-        adapterVersion: "0.1.1"
+        adapterVersion: manifest.version
       });
     },
     60_000

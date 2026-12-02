@@ -149,7 +149,7 @@ export async function deployCustomerCloudRun(
         return response;
       }
     });
-    const operation = await client.createService(requestedService, serviceBody({ name: requestedService, image: grant.image }));
+    const operation = await client.createService(requestedService, serviceBody({ name: requestedService, image: grant.image }, undefined));
     const operationPrefix = `${parent}/operations/`;
     if (
       !operation ||
