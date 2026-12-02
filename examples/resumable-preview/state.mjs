@@ -50,8 +50,8 @@ function assertOwner(kind, resource, expectedId) {
   }
 }
 
-export async function runPreview(action, input, filename, providers) {
-  if (!["plan", "apply", "destroy"].includes(action)) throw new PreviewStateError("Expected plan, apply, or destroy.");
+export async function runPreview(action, input, filename, providers, { now = Date.now } = {}) {
+  if (!["plan", "apply", "retain", "reap", "destroy"].includes(action)) throw new PreviewStateError("Expected plan, apply, retain, reap, or destroy.");
   const config = parseConfig(input);
   if (!filename || filename === ":memory:") throw new PreviewStateError("Expected a durable SQLite state path.");
   const path = existsSync(filename) ? realpathSync(filename) : join(realpathSync(dirname(resolve(filename))), basename(filename));
@@ -82,14 +82,14 @@ export async function runPreview(action, input, filename, providers) {
   let db;
   try {
     lock.exec("BEGIN IMMEDIATE");
-    if (action === "destroy" && !existsSync(path)) throw new PreviewStateError("Missing preview state. Cannot establish resource ownership.");
+    if (action !== "apply" && !existsSync(path)) throw new PreviewStateError("Missing preview state. Cannot establish resource ownership.");
     db = new DatabaseSync(path);
     db.exec(
       "PRAGMA synchronous=EXTRA; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS preview(singleton INTEGER PRIMARY KEY CHECK(singleton=1), config TEXT NOT NULL, owner TEXT NOT NULL, resources TEXT NOT NULL)"
     );
     let state = readState(db, config);
     if (!state) {
-      if (action === "destroy") throw new PreviewStateError("Missing preview ownership record.");
+      if (action !== "apply") throw new PreviewStateError("Missing preview ownership record.");
       state = { owner: randomUUID(), resources: initialResources() };
       db.prepare("INSERT INTO preview VALUES(1,?,?,?)").run(JSON.stringify(config), state.owner, JSON.stringify(state.resources));
     }
@@ -102,7 +102,21 @@ export async function runPreview(action, input, filename, providers) {
     }
     const report = (status) => ({ status, owner, resources });
 
-    if (action === "destroy") {
+    db.exec("CREATE TABLE IF NOT EXISTS debug_retention(singleton INTEGER PRIMARY KEY CHECK(singleton=1), expires_ms INTEGER NOT NULL)");
+    const expiresAt = db.prepare("SELECT expires_ms FROM debug_retention WHERE singleton=1").get()?.expires_ms;
+    const timestamp = now();
+    if (action === "retain") {
+      if (Object.values(resources).some(({ phase }) => phase === "deleted" || phase === "deleting"))
+        throw new PreviewStateError("Cannot retain a preview after teardown starts.");
+      if (expiresAt !== undefined && timestamp >= expiresAt) throw new PreviewStateError("Debug retention expired. Run reap.");
+      const deadline = expiresAt ?? timestamp + 60 * 60 * 1000;
+      db.prepare("INSERT OR IGNORE INTO debug_retention VALUES(1,?)").run(deadline);
+      return { ...report("retained"), expiresAt: deadline };
+    }
+    if (action === "apply" && expiresAt !== undefined && timestamp >= expiresAt) throw new PreviewStateError("Debug retention expired. Run reap.");
+    if (action === "reap" && expiresAt === undefined) return report("no-retention");
+    if (action === "reap" && timestamp < expiresAt) return { ...report("retained"), expiresAt };
+    if (action === "destroy" || action === "reap") {
       for (const kind of ["service", "neon"]) {
         const { phase, id } = resources[kind];
         if (phase === "deleted") continue;
@@ -123,7 +137,7 @@ export async function runPreview(action, input, filename, providers) {
         }
         save(kind, "deleted", id ?? existing?.id ?? null);
       }
-      return report("destroyed");
+      return { ...report("destroyed"), remainingOwnedResources: 0 };
     }
 
     for (const kind of ["neon", "service"]) {

@@ -11,14 +11,14 @@ async function liveProviders(config) {
 
 export async function main(argv, createProviders = liveProviders) {
   const [action, configPath, statePath, ...rest] = argv;
-  if (!["plan", "apply", "destroy"].includes(action) || !configPath || !statePath || rest.length) {
-    console.error("Usage: node run.mjs plan|apply|destroy CONFIG.json STATE.sqlite");
+  if (!["plan", "apply", "retain", "reap", "destroy"].includes(action) || !configPath || !statePath || rest.length) {
+    console.error("Usage: node run.mjs plan|apply|retain|reap|destroy CONFIG.json STATE.sqlite");
     process.exitCode = 2;
     return;
   }
   try {
     const config = parseConfig(JSON.parse(await readFile(configPath, "utf8")));
-    const providers = action === "plan" ? undefined : await createProviders(config);
+    const providers = action === "plan" || action === "retain" ? undefined : await createProviders(config);
     const result = await runPreview(action, config, statePath, providers);
     console.log(JSON.stringify(result));
   } catch (error) {

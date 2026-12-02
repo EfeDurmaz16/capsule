@@ -129,3 +129,28 @@ test("a renamed branch keeps its delete intent until the immutable ID is confirm
   await assert.rejects(run("destroy"), /ownership changed/);
   assert.equal((await run("plan")).resources.neon.phase, "deleting");
 });
+
+test("debug retention survives reopen, cannot renew and reaps both resources at expiry", async (t) => {
+  const { dir, providers, calls, run } = await fixture(t);
+  const ready = await run("apply");
+  let timestamp = 1000;
+  const resume = (action) => runPreview(action, config, join(dir, "state.db"), providers, { now: () => timestamp });
+  assert.equal((await resume("reap")).status, "no-retention");
+  const retained = await resume("retain");
+  assert.equal(retained.expiresAt, timestamp + 3_600_000);
+  timestamp = retained.expiresAt - 1;
+  assert.deepEqual(await resume("retain"), retained);
+  assert.deepEqual(await resume("reap"), retained);
+  assert.equal((await resume("apply")).owner, ready.owner);
+  timestamp++;
+  await assert.rejects(resume("retain"), /expired/);
+  await assert.rejects(resume("apply"), /expired/);
+  const remove = providers.neon.remove;
+  providers.neon.remove = async () => {};
+  await assert.rejects(resume("reap"), /deletion not yet confirmed/);
+  providers.neon.remove = remove;
+  const destroyed = await resume("reap");
+  assert.equal(destroyed.remainingOwnedResources, 0);
+  assert.deepEqual(await resume("reap"), destroyed);
+  assert.deepEqual(calls, ["neon.create", "service.create", "service.remove", "neon.remove"]);
+});
