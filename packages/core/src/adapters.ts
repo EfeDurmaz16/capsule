@@ -81,6 +81,14 @@ export interface AdapterContext {
 }
 
 export interface SandboxAdapter {
+  /** Durable create and read-only recovery of an owned, running sandbox. */
+  recovery?: {
+    ownerLabel: string;
+    /** Stable Engine identity and any adapter settings that affect the create request. */
+    scope(spec: CreateSandboxSpec, context: AdapterContext): Promise<string>;
+    /** Return a sandbox only when exactly one running match belongs to this intent. */
+    observe(spec: CreateSandboxSpec, owner: string, context: AdapterContext): Promise<Sandbox | null>;
+  };
   /** Set only when sandboxes created or attached by this adapter honor ExecSpec.signal. */
   supportsExecAbort?: boolean;
   create(spec: CreateSandboxSpec, context: AdapterContext): Promise<Sandbox>;
