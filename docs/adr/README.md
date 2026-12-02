@@ -11,3 +11,4 @@ These records are intentionally short and explicit. They capture what Capsule ch
 - [0003: Prefer adapter-first provider boundaries](0003-adapter-first-provider-boundaries.md)
 - [0004: Treat receipts as observational evidence](0004-observational-receipts.md)
 - [0005: Make evidence-grade receipts an explicit profile](0005-evidence-grade-receipts.md)
+- [0006: Group cloud adapters by provider and service (proposed)](0006-provider-service-namespaces.md)

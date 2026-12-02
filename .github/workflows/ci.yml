@@ -9,6 +9,7 @@ on:
 jobs:
   terraform-preview:
     name: Terraform preview image-only plan
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -35,6 +36,9 @@ jobs:
 
       - name: Install locked providers
         run: terraform init -backend=false -input=false -lockfile=readonly
+
+      - name: Validate the module
+        run: terraform validate
 
       - name: Verify image-only diff against provider plans
         run: node verify-plan.mjs
@@ -86,6 +90,9 @@ jobs:
           pg_ctl --version
           psql --version
           pnpm --dir examples/resumable-preview test
+
+      - name: Docker sandbox reconnect against the Engine fixture
+        run: node --test examples/sandbox-docker/reconnect.test.mjs
 
       - name: Release audit
         run: pnpm release:audit
