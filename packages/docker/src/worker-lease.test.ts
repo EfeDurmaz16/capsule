@@ -48,11 +48,16 @@ test("recovers a lost start response and drains the owned worker after expiry", 
   await expect(client().provision(request)).rejects.toThrow(/timed out/);
   await expect(client().provision(request)).resolves.toEqual({ status: "observed", id, expiresAtMs: request.requestedAtMs + request.ttlMs });
   await expect(client().release("wrong-key")).rejects.toThrow(/ownership/);
+  await expect(dockerWorkerPool({ ...options, owner: { job: "other" } }, { runner }).release(sandbox.idempotencyKey)).rejects.toThrow(/ownership/);
+  await expect(client().reconcile({ ...request, requestedAtMs: request.requestedAtMs - 120_000 })).rejects.toThrow(/expiry changed/);
+  expect(present).toBe(true);
   const clock = vi.spyOn(Date, "now").mockReturnValue(request.requestedAtMs + request.ttlMs);
   onTestFinished(() => clock.mockRestore());
   await expect(client().provision(request)).rejects.toThrow(/expired/);
   await expect(client().reconcile(request)).resolves.toEqual({ status: "absent" });
   await expect(client().release(sandbox.idempotencyKey)).resolves.toEqual({ status: "absent" });
   await expect(client().release(sandbox.idempotencyKey)).resolves.toEqual({ status: "absent" });
+  clock.mockReturnValue(request.requestedAtMs + 1);
+  await expect(client().provision(request)).rejects.toThrow(/draining/);
   expect(creates).toBe(1);
 });

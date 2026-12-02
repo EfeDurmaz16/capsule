@@ -1,3 +1,5 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { Capsule, sandboxIntentOwner, type CapsuleOptions, type CreateSandboxSpec, type SandboxDestroyOptions } from "@capsule-sdk/core";
 import { docker, type DockerAdapterOptions } from "./docker-adapter.js";
 import { runDocker } from "./docker-cli.js";
@@ -13,28 +15,41 @@ export function dockerWorkerPool(
   options: Omit<CapsuleOptions, "adapter" | "sandboxStatePath"> & { sandboxStatePath: string; engineId: string },
   host: DockerAdapterOptions = {}
 ) {
-  if (!options.sandboxStatePath?.trim()) throw new Error("Worker provisioning requires a durable sandbox state path.");
+  if (!options.sandboxStatePath?.trim() || options.sandboxStatePath === ":memory:" || options.sandboxStatePath.startsWith("file:"))
+    throw new Error("Worker provisioning requires a durable sandbox state path.");
   const capsule = new Capsule({ ...options, adapter: docker(host) });
   const runner = host.runner ?? runDocker;
 
   const workerKey = (key: string) => {
     if (!key.trim()) throw new Error("Worker requires a stable create key.");
-    return JSON.stringify(["capsule.docker.worker.v1", options.engineId, key]);
+    return JSON.stringify(["capsule.docker.worker.v1", options.engineId, options.owner?.job ?? null, key]);
   };
   const assertEngine = async () => {
     const info = await runner(["info", "--format", "{{.ID}}"], { timeoutMs: 5_000 });
     if (!options.engineId || info.exitCode !== 0 || info.stdout.trim() !== options.engineId) throw new Error("Worker Docker Engine changed.");
   };
 
-  const observedWorker = async (owner: string, id?: string) => {
+  // Record expiry before any provider call. Drain intent and observation commits
+  // are serialized so a late create response cannot admit a draining worker.
+  const lease = async (key: string, mode: "provision" | "drain", expiresAtMs?: number, id?: string) => {
     const { DatabaseSync } = await import("node:sqlite");
+    mkdirSync(dirname(options.sandboxStatePath), { recursive: true });
     const db = new DatabaseSync(options.sandboxStatePath);
     try {
-      db.exec("PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS capsule_worker_observation(owner TEXT PRIMARY KEY, id TEXT NOT NULL)");
-      if (id) db.prepare("INSERT INTO capsule_worker_observation VALUES (?, ?) ON CONFLICT(owner) DO NOTHING").run(owner, id);
-      const recorded = db.prepare("SELECT id FROM capsule_worker_observation WHERE owner=?").get(owner)?.id;
-      if (id && recorded !== id) throw new Error("Owned worker identity changed.");
-      return recorded;
+      db.exec("PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; BEGIN IMMEDIATE");
+      db.exec("CREATE TABLE IF NOT EXISTS capsule_worker_lease_v1 (key TEXT PRIMARY KEY, expiry INTEGER NOT NULL, draining INTEGER NOT NULL, id TEXT)");
+      if (mode === "provision") {
+        db.prepare("INSERT INTO capsule_worker_lease_v1 VALUES(?, ?, 0, NULL) ON CONFLICT(key) DO NOTHING").run(key, expiresAtMs!);
+      }
+      const row = db.prepare("SELECT expiry, draining, id FROM capsule_worker_lease_v1 WHERE key=?").get(key);
+      if (!row) throw new Error("No durable worker ownership claim.");
+      if (expiresAtMs !== undefined && row.expiry !== expiresAtMs) throw new Error("Worker request expiry changed.");
+      if (mode === "provision" && (row.draining || Number(row.expiry) <= Date.now())) throw new Error("Worker is draining or expired.");
+      if (id && row.id && row.id !== id) throw new Error("Owned worker identity changed.");
+      if (mode === "drain") db.prepare("UPDATE capsule_worker_lease_v1 SET draining=1 WHERE key=?").run(key);
+      if (id && !row.id) db.prepare("UPDATE capsule_worker_lease_v1 SET id=? WHERE key=?").run(id, key);
+      db.exec("COMMIT");
+      return id ?? row.id;
     } finally {
       db.close();
     }
@@ -57,16 +72,17 @@ export function dockerWorkerPool(
       };
       if (Date.now() >= expiresAtMs) throw new Error("Worker request has expired.");
       await assertEngine();
+      await lease(spec.idempotencyKey, "provision", expiresAtMs);
       const box = await capsule.sandbox.create(spec);
       await assertEngine();
-      const owner = await sandboxIntentOwner(options.sandboxStatePath, spec.idempotencyKey);
-      if (!owner) throw new Error("Lost durable worker ownership claim.");
-      await observedWorker(owner, box.handle.id);
+      await lease(spec.idempotencyKey, "provision", expiresAtMs, box.handle.id);
       return { status: "observed" as const, id: box.handle.id, expiresAtMs };
     },
     /** Retry after expiry, drain, or a lost create response using the original create key. */
     async release(createKey: string, destroyOptions?: SandboxDestroyOptions) {
-      const owner = await sandboxIntentOwner(options.sandboxStatePath, workerKey(createKey));
+      const key = workerKey(createKey);
+      await lease(key, "drain");
+      const owner = await sandboxIntentOwner(options.sandboxStatePath, key);
       if (!owner) throw new Error("No durable worker ownership claim.");
       const list = async () => {
         await assertEngine();
@@ -79,7 +95,7 @@ export function dockerWorkerPool(
         return id;
       };
       const id = await list();
-      const recorded = await observedWorker(owner, id || undefined);
+      const recorded = await lease(key, "drain", undefined, id || undefined);
       if (!recorded) throw new Error("Worker creation unresolved. Retry cleanup after provider observation.");
       if (id) {
         const box = await capsule.sandbox.attach({ id });
@@ -93,8 +109,11 @@ export function dockerWorkerPool(
   return {
     ...worker,
     /** Invoke on controller ticks, including immediately after controller restart. */
-    reconcile(request: DockerWorkerRequest, destroyOptions?: SandboxDestroyOptions) {
-      return Date.now() >= expiry(request) ? worker.release(request.sandbox.idempotencyKey, destroyOptions) : worker.provision(request);
+    async reconcile(request: DockerWorkerRequest, destroyOptions?: SandboxDestroyOptions) {
+      const expiresAtMs = expiry(request);
+      if (Date.now() < expiresAtMs) return worker.provision(request);
+      await lease(workerKey(request.sandbox.idempotencyKey), "drain", expiresAtMs);
+      return worker.release(request.sandbox.idempotencyKey, destroyOptions);
     }
   };
 }
