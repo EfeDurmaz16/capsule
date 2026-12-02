@@ -3,10 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test verify-terraform.test.mjs"
+    "test": "node --test *.test.mjs"
   },
   "dependencies": {
+    "@capsule-sdk/cloud-run": "workspace:*",
     "@capsule-sdk/core": "workspace:*",
+    "@capsule-sdk/neon": "workspace:*",
     "google-auth-library": "^10.6.2"
   },
   "engines": {

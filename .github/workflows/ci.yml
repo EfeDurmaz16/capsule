@@ -80,11 +80,19 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Resumable preview tests with PostgreSQL and Bun
+        run: |
+          npm install --prefix "$RUNNER_TEMP/preview-tools" --no-save --no-audit --no-fund bun@1.4.5
+          export PATH="$RUNNER_TEMP/preview-tools/node_modules/.bin:$(pg_config --bindir):$PATH"
+          test "$(id -u)" -ne 0
+          bun --version
+          initdb --version
+          pg_ctl --version
+          psql --version
+          pnpm --dir examples/resumable-preview test
+
       - name: Recover interrupted Cloud Run and ECS deployments on loopback
         run: node --test examples/dual-deploy/*.test.mjs
-
-      - name: Verify the Terraform health probe against a local response fixture
-        run: pnpm --dir examples/resumable-preview test
 
       - name: Docker sandbox reconnect against the Engine fixture
         run: node --test examples/sandbox-docker/reconnect.test.mjs

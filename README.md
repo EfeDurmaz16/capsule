@@ -33,6 +33,8 @@ Use a provider SDK directly when you build for one provider and need its full na
 
 [Deploy a Neon-backed Cloud Run API with Terraform](examples/resumable-preview/terraform/README.md). Capsule provides the preview app and verifies the deployed revision and database branch. A credential-free plan test checks that an image rollout updates only the Cloud Run service.
 
+[Plan a Neon branch and a Cloud Run API](examples/resumable-preview/README.md) from the [sample configuration](examples/resumable-preview/config.example.json). Try `plan` locally without credentials. With your test projects configured, `apply` provisions the preview and verifies that the serving revision queries its assigned branch. Repeating `apply` with the same state recovers a branch created before an interruption. `destroy` removes the owned resources.
+
 ## How Capsule Works
 
 Every operation through Capsule follows a governed path:
