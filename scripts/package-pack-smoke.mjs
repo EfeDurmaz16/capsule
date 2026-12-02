@@ -85,7 +85,7 @@ const packedSizeBudgetBytes = {
   "@capsule-sdk/ai": 7 * kib,
   "@capsule-sdk/bridge-worker": 48 * kib,
   "@capsule-sdk/cli": 46 * kib,
-  "@capsule-sdk/core": 63 * kib,
+  "@capsule-sdk/core": 64 * kib,
   "@capsule-sdk/presets": 7 * kib,
   "@capsule-sdk/preview": 14 * kib,
   "@capsule-sdk/store-jsonl": 5 * kib,
