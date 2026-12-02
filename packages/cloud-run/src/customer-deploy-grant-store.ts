@@ -27,6 +27,7 @@ export class CustomerDeployGrantStore {
   private readonly db: DatabaseSync;
   private readonly insert: StatementSync;
   private readonly consume: StatementSync;
+  private readonly revokePending: StatementSync;
 
   constructor(path: string) {
     this.db = openPrivateFile(path);
@@ -52,6 +53,11 @@ export class CustomerDeployGrantStore {
         INSERT INTO customer_deploy_grants (
           id, tenant_id, subject, operation, expires_at_ms, project_number, location, service_id, service_account_unique_id, image
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.revokePending = this.db.prepare(`
+        UPDATE customer_deploy_grants SET expires_at_ms = 0
+        WHERE id = :grantId AND tenant_id = :tenantId AND subject = :subject AND service_id = :serviceId
+          AND claimed_at_ms IS NULL AND expires_at_ms > 0
       `);
       this.consume = this.db.prepare(`
         UPDATE customer_deploy_grants SET claimed_at_ms = :now
@@ -80,6 +86,11 @@ export class CustomerDeployGrantStore {
       grant.serviceAccountUniqueId,
       grant.image
     );
+  }
+
+  /** A committed claim wins over a later revocation. Issued provider leases keep their own expiry. */
+  revoke({ grantId, tenantId, subject, serviceId }: CustomerDeployGrantClaim): boolean {
+    return this.revokePending.run({ grantId, tenantId, subject, serviceId }).changes === 1;
   }
 
   claim({ grantId, tenantId, subject, serviceId }: CustomerDeployGrantClaim): CustomerDeployGrant | undefined {
