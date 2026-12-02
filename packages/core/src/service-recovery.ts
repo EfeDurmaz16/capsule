@@ -24,7 +24,7 @@ export async function recoverableDeploy(
 
   const { approval: _approval, ...desired } = spec;
   const fingerprint = sha256(canonicalJson({ provider, scope: recovery.scope, job, desired }));
-  await recovery.validate?.(spec);
+  await recovery.validate?.(spec, context);
   const intent = await claimIntent(
     path,
     sha256(spec.idempotencyKey),

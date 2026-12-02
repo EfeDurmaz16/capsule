@@ -41,6 +41,27 @@ The `Release` workflow runs on every push to `main`. While unreleased changesets
 
 `pnpm release:provenance` (`scripts/verify-published-provenance.mjs`) is a presence-only check. A package passes only when its registry `dist.attestations` names the npm attestations URL for the exact `name@version` and a SLSA provenance predicate type. Registry signatures are reported separately and never pass on their own. The script does not verify the attestation cryptographically and does not check the source repository or ref identity. Use `npm audit signatures` and the attestation bundle itself for that verification.
 
+### Packed provider conformance
+
+Run the full emulator catalog against the installed release candidate in a separate npm project. From a built, versioned release checkout:
+
+```sh
+script="$PWD/scripts/provider-http-pack-smoke.mjs"
+archives="$(mktemp -d)"
+consumer="$(mktemp -d)"
+pnpm --filter-prod '@capsule-sdk/cli...' pack --pack-destination "$archives"
+(
+  cd "$consumer"
+  npm init -y
+  npm install --ignore-scripts "$archives"/*.tgz
+)
+node "$script" "$consumer" --json > provider-conformance.json
+```
+
+The last command uses the macOS loopback sandbox automatically. On Linux, run it inside a container launched with `--network none`, or a network namespace with only loopback. Mount the script and consumer directory into the container, use a compatible Node.js version and include the Docker CLI on `PATH` for the Docker HTTP scenario. The runner checks that the outbound probe is denied before importing the installed SDK or invoking a scenario.
+
+The JSON report identifies the installed CLI and core versions, the CLI binary SHA-256, the adapter versions and the operating environment. Each provider has separate results for `model` and `provider-http`. The latter lists the exercised operations, request count, verified receipt count and cleanup outcome. Every `live` entry is `not-run`. The fingerprint identifies the tested CLI binary. Use the preserved npm lockfile to reproduce third-party dependency resolution, and the provenance check below for registry attestations.
+
 ## Rollback
 
 This section is for a bad Capsule npm release after packages have been published.

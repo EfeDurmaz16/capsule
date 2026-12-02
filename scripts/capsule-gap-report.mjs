@@ -39,7 +39,7 @@ const adapterDefinitions = [
     displayName: "Cloud Run",
     packageDir: "cloud-run",
     notes:
-      "Cloud Run Jobs and Services are implemented via Admin API v2; service update uses `services.patch` with `forceNewRevision`, rollback migrates traffic to an explicit or selected previous revision, job/service logs use Cloud Logging `entries:list`; delete reports deleted only after the operation completes, otherwise `PendingOperationError`; command healthchecks are rejected; IAM/public access and preview orchestration are not faked."
+      "Cloud Run Jobs and Services are implemented via Admin API v2; Secret Manager environment references are supported on service creation and standalone etag-guarded updates for digest-pinned single-container services; other service updates use `services.patch` with `forceNewRevision`; rollback migrates traffic to an explicit or selected previous revision, job/service logs use Cloud Logging `entries:list`; delete reports deleted only after the operation completes, otherwise `PendingOperationError`; command healthchecks are rejected; IAM/public access and preview orchestration are not faked."
   },
   {
     displayName: "Cloudflare Workers",
@@ -93,7 +93,7 @@ const adapterDefinitions = [
     displayName: "Azure Container Apps",
     packageDir: "azure",
     notes:
-      "ARM APIs support Container App service create/status/delete and manual job create/start/status/stop; a 202 delete is observed until it completes, otherwise `PendingOperationError`; healthchecks are rejected; logs, secrets, registries, and generic service rollback remain explicit future work."
+      "ARM APIs support Container App service create/status/delete and manual job create/start/status/stop; a 202 delete is observed until it completes, otherwise `PendingOperationError`; healthchecks are rejected; explicitly private secondary TCP ports use internal ARM port mappings; logs, secrets, registries, and generic service rollback remain explicit future work."
   }
 ];
 
