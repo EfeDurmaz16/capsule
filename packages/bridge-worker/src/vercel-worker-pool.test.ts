@@ -67,27 +67,60 @@ function fixture() {
     return Response.json({
       sandbox: metadata,
       session: {
-        id: sessionId, memory: 2048, vcpus: 1, region: "iad1", timeout: metadata.timeout, status: "running",
-        requestedAt: initial, createdAt: initial, cwd: "/vercel/sandbox", updatedAt: time
+        id: sessionId,
+        memory: 2048,
+        vcpus: 1,
+        region: "iad1",
+        timeout: metadata.timeout,
+        status: "running",
+        requestedAt: initial,
+        createdAt: initial,
+        cwd: "/vercel/sandbox",
+        updatedAt: time
       },
       routes: []
     });
   };
-  const pool = (owner = "fabric-test", token = "fixture-token") => vercelWorkerPool({
-    binding: { account: "team_example", project: "prj_example" },
-    owner, token, statePath: join(directory, "pool.sqlite"), fetch, now: () => time
-  });
+  const pool = (owner = "fabric-test", token = "fixture-token") =>
+    vercelWorkerPool({
+      binding: { account: "team_example", project: "prj_example" },
+      owner,
+      token,
+      statePath: join(directory, "pool.sqlite"),
+      fetch,
+      now: () => time
+    });
   return {
-    calls, requests, pool,
-    loseCreate() { loseCreate = true; },
-    createUnavailable() { createUnavailable = true; },
-    loseDelete() { loseDelete = true; },
-    setVisible(value: boolean) { visible = value; },
-    setTime(value: number) { time = value; },
-    beforeCreate(callback: () => Promise<void>) { beforeCreate = callback; },
-    keepAfterDelete() { keepAfterDelete = true; },
-    replaceSession() { sessionId = "session-other"; },
-    replaceOwnership() { if (sandbox) sandbox.tags = {}; }
+    calls,
+    requests,
+    pool,
+    loseCreate() {
+      loseCreate = true;
+    },
+    createUnavailable() {
+      createUnavailable = true;
+    },
+    loseDelete() {
+      loseDelete = true;
+    },
+    setVisible(value: boolean) {
+      visible = value;
+    },
+    setTime(value: number) {
+      time = value;
+    },
+    beforeCreate(callback: () => Promise<void>) {
+      beforeCreate = callback;
+    },
+    keepAfterDelete() {
+      keepAfterDelete = true;
+    },
+    replaceSession() {
+      sessionId = "session-other";
+    },
+    replaceOwnership() {
+      if (sandbox) sandbox.tags = {};
+    }
   };
 }
 
@@ -119,8 +152,7 @@ describe("Vercel worker lease with the real SDK transport", () => {
 
   it("refuses a credential that would send the request to a different team", async () => {
     const f = fixture();
-    const claims = Buffer.from(JSON.stringify({ owner_id: "another_team", project_id: "prj_example", exp: 4_000_000_000 }))
-      .toString("base64url");
+    const claims = Buffer.from(JSON.stringify({ owner_id: "another_team", project_id: "prj_example", exp: 4_000_000_000 })).toString("base64url");
     await expect(f.pool("fabric-test", `synthetic.${claims}.fixture`).provision(workerRequest)).rejects.toThrow("transport scope changed");
     expect(f.calls).toHaveLength(0);
   });
@@ -150,12 +182,17 @@ describe("Vercel worker lease with the real SDK transport", () => {
   it("does not admit a late create after drain or report an ambiguous 404 as absent", async () => {
     const f = fixture();
     let notifySent!: () => void;
-    const sent = new Promise<void>((resolve) => { notifySent = resolve; });
+    const sent = new Promise<void>((resolve) => {
+      notifySent = resolve;
+    });
     let allowCreate!: () => void;
-    f.beforeCreate(() => new Promise<void>((resolve) => {
-      allowCreate = resolve;
-      notifySent();
-    }));
+    f.beforeCreate(
+      () =>
+        new Promise<void>((resolve) => {
+          allowCreate = resolve;
+          notifySent();
+        })
+    );
     const provisioning = f.pool().provision(workerRequest);
     await sent;
     try {

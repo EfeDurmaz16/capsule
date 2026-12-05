@@ -24,9 +24,7 @@ export interface VercelWorkerRequest {
 }
 
 export type VercelWorkerObservation =
-  | { status: "observed"; id: string; expiresAtMs: number }
-  | { status: "pending"; id: string; expiresAtMs: number }
-  | { status: "absent" };
+  { status: "observed"; id: string; expiresAtMs: number } | { status: "pending"; id: string; expiresAtMs: number } | { status: "absent" };
 
 interface Lease {
   name: string;
@@ -42,8 +40,7 @@ interface Lease {
 export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
   const { account, project } = options.binding;
   const { token, owner, statePath, fetch } = options;
-  if (![account, project, token, owner, statePath].every((value) => value.trim())
-      || statePath === ":memory:" || statePath.startsWith("file:")) {
+  if (![account, project, token, owner, statePath].every((value) => value.trim()) || statePath === ":memory:" || statePath.startsWith("file:")) {
     throw new Error("Vercel worker provisioning requires explicit credentials, an owner and a durable state path.");
   }
 
@@ -53,9 +50,10 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
   const scopedFetch: typeof globalThis.fetch = (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
     // The SDK can derive the team from a JWT. Check the actual transport scope.
-    const requestProject = init?.method === "POST" && typeof init.body === "string"
-      ? (JSON.parse(init.body) as { projectId?: unknown }).projectId
-      : url.searchParams.get("projectId");
+    const requestProject =
+      init?.method === "POST" && typeof init.body === "string"
+        ? (JSON.parse(init.body) as { projectId?: unknown }).projectId
+        : url.searchParams.get("projectId");
     if (url.origin !== "https://api.vercel.com" || url.searchParams.get("teamId") !== account || requestProject !== project) {
       throw new DOMException("Vercel worker transport scope changed.", "AbortError");
     }
@@ -120,9 +118,15 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
   function fixedRequest(request: VercelWorkerRequest) {
     const { ttlMs, requestedAtMs, sandbox } = request;
     const expiresAtMs = requestedAtMs + ttlMs;
-    if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0 || ttlMs > maxTtlMs ||
-        !Number.isSafeInteger(requestedAtMs) || requestedAtMs < 0 || requestedAtMs > now() ||
-        !Number.isSafeInteger(expiresAtMs)) {
+    if (
+      !Number.isSafeInteger(ttlMs) ||
+      ttlMs <= 0 ||
+      ttlMs > maxTtlMs ||
+      !Number.isSafeInteger(requestedAtMs) ||
+      requestedAtMs < 0 ||
+      requestedAtMs > now() ||
+      !Number.isSafeInteger(expiresAtMs)
+    ) {
       throw new Error("Vercel worker requires a valid request time and TTL up to 45 minutes.");
     }
     return {
@@ -167,8 +171,12 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
     const { name, config, expiresAtMs } = fixedRequest(request);
     const { lease, send } = await transaction((db) => {
       if (now() >= expiresAtMs) throw new Error("Vercel worker request has expired.");
-      db.prepare("INSERT INTO capsule_vercel_worker_v1 (name, claim, config, expiresAtMs) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO NOTHING")
-        .run(name, randomUUID(), config, expiresAtMs);
+      db.prepare("INSERT INTO capsule_vercel_worker_v1 (name, claim, config, expiresAtMs) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO NOTHING").run(
+        name,
+        randomUUID(),
+        config,
+        expiresAtMs
+      );
       const current = row(db, name);
       if (current.config !== config) throw new Error("Vercel worker request changed under the same key.");
       if (current.draining) throw new Error("Vercel worker is draining.");
