@@ -68,6 +68,8 @@ try {
 
 Run `node run.mjs`. The process prints `hello from Capsule` after Docker executes the command in the container. The `finally` block removes the container on success or error. Copy the printed ID into `docker container inspect <id>` afterward. Docker should report `No such container` or `No such object`.
 
+Commands can fail with a nonzero `exitCode` and a message in `stderr`. Inspect both fields before using the output. Keep `sandbox.destroy()` in `finally` so a failed command still releases the container. The packed SDK smoke runs in a clean project and checks that cleanup against Docker.
+
 To check the operation receipt too, add `receipts: true` to the Capsule options, import `verifyReceipt` from `@capsule-sdk/core`, and run `console.log(verifyReceipt(result.receipt).valid)` after `exec`. Expect `true`.
 
 [CLI quickstart and local provider emulation](https://github.com/EfeDurmaz16/capsule/blob/main/packages/cli/README.md)

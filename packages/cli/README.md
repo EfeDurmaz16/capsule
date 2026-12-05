@@ -38,6 +38,16 @@ docker image inspect debian:bookworm-slim >/dev/null 2>&1 || docker pull debian:
 
 Expect `hello` on stdout and exit code 0. The CLI writes a run summary to stderr and Docker removes the job container when the command finishes. For machine-readable output, add `--json` immediately after `run`.
 
+Try a command failure from the same installed CLI:
+
+```sh
+status=0
+./node_modules/.bin/capsule run --json --image debian:bookworm-slim -- sh -c 'printf "needs attention\\n" >&2; exit 7' || status=$?
+printf 'Capsule exit status: %s\n' "$status"
+```
+
+The CLI returns status 7. Its JSON report contains `outcome: "ran"`, `job.exitCode: 7` and the command's message in `job.stderr`. Docker removes the job container after a command failure too. The package-install CI runs these lifecycle checks against a real Docker daemon.
+
 ## Run an emulator
 
 Run E2B with the installed CLI.
