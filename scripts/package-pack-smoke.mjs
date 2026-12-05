@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
@@ -30,6 +30,13 @@ function parseArgs(argv) {
       }
       options.nodeVersion = value;
       index += 1;
+    } else if (arg === "--docker-image") {
+      const image = argv[index + 1];
+      if (!image || image.startsWith("-")) {
+        throw new Error("--docker-image requires a local image reference.");
+      }
+      options.dockerImage = image;
+      index += 1;
     } else if (arg === "--respect-engines") {
       options.respectEngines = true;
     } else if (arg === "--list-packages") {
@@ -45,13 +52,14 @@ function parseArgs(argv) {
 }
 
 function printUsage() {
-  console.log(`Usage: node scripts/package-pack-smoke.mjs [--root <path>] [--respect-engines] [--node-version <version>] [--list-packages]
+  console.log(`Usage: node scripts/package-pack-smoke.mjs [--root <path>] [--respect-engines] [--node-version <version>] [--list-packages] [--docker-image <image>]
 
 Packs public Capsule packages, installs them into a temporary fixture, imports
 the packed artifacts, and runs the packed CLI. With --respect-engines, packages
 whose engines.node minimum is above the current Node version are skipped; this is
 used by Node compatibility CI while the full release audit still runs all public
-packages on Node 24.`);
+packages on Node 24. Pass a local --docker-image to run the installed CLI on
+Docker and verify command output, failure status and container cleanup.`);
 }
 
 const options = parseArgs(process.argv.slice(2));
@@ -323,6 +331,38 @@ function smokeCliBin(fixtureDir) {
   }
 }
 
+function smokeCliDocker(fixtureDir, image) {
+  const shellRun = join(fixtureDir, "node_modules", ".bin", "capsule");
+  const args = ["run", "--image", image];
+  const output = run(shellRun, [...args, "--", "echo", "hello"], {
+    cwd: fixtureDir,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  expect(output === "hello\n", "Packed capsule CLI did not stream the Docker command's stdout.");
+
+  for (const exitCode of [0, 7]) {
+    const command = ["sh", "-c", `printf 'hello\\n'; printf 'diagnostic\\n' >&2; exit ${exitCode}`];
+    const result = spawnSync(shellRun, [...args, "--json", "--", ...command], {
+      cwd: fixtureDir,
+      encoding: "utf8",
+      timeout: 60_000
+    });
+    if (result.error) throw result.error;
+    expect(result.status === exitCode, `Packed capsule CLI returned ${result.status} instead of ${exitCode}: ${result.stderr}`);
+    const report = JSON.parse(result.stdout);
+    expect(report.outcome === "ran" && report.job?.adapter === "docker", "Packed capsule CLI did not report the Docker job.");
+    expect(
+      report.job.exitCode === exitCode && report.job.stdout === "hello\n" && report.job.stderr === "diagnostic\n",
+      "Packed capsule CLI JSON did not retain the exit status and both output streams."
+    );
+    const label = report.receipt?.metadata?.runLabel;
+    expect(typeof label === "string" && label.startsWith("capsule_docker_run="), "Packed capsule CLI did not identify the Docker run for the cleanup check.");
+    const containers = run("docker", ["ps", "--all", "--quiet", "--filter", `label=${label}`], { cwd: fixtureDir });
+    expect(containers.trim() === "", `Packed capsule CLI left a Docker container after exit ${exitCode}.`);
+  }
+  console.log("Packed capsule CLI ran Docker commands and verified cleanup after exit 0 and 7.");
+}
+
 // Runs the packed capsule-bridge-worker bin from the fixture install, outside the repository, on real
 // pipes: a governed create, exec and destroy on the fixture profile, a refusal that must have no
 // effect, then end of input and a clean exit; and an oversize hello refused from its length alone.
@@ -418,6 +458,12 @@ try {
     run("node", ["smoke.mjs"], { cwd: fixtureDir, stdio: "inherit" });
     if (tarballs.some((tarball) => tarball.name === "@capsule-sdk/cli")) {
       smokeCliBin(fixtureDir);
+      if (options.dockerImage) {
+        run("docker", ["image", "inspect", options.dockerImage], { cwd: fixtureDir });
+        smokeCliDocker(fixtureDir, options.dockerImage);
+      }
+    } else if (options.dockerImage) {
+      throw new Error("The installed package selection did not include the Capsule CLI.");
     }
     if (tarballs.some((tarball) => tarball.name === "@capsule-sdk/bridge-worker")) {
       await smokeBridgeWorkerBin(fixtureDir);

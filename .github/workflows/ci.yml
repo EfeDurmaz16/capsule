@@ -109,6 +109,9 @@ jobs:
   package-exports:
     name: Node ${{ matrix.node }} compatibility and package exports
     runs-on: ubuntu-latest
+    env:
+      # Match the Docker bridge smoke image below.
+      SMOKE_IMAGE: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
     strategy:
       fail-fast: false
       matrix:
@@ -144,8 +147,11 @@ jobs:
       - name: Package export map test
         run: pnpm test:package-exports
 
-      - name: Engine-compatible pack smoke
-        run: pnpm release:pack-smoke:compatible
+      - name: Pull the pinned smoke image
+        run: docker pull "$SMOKE_IMAGE"
+
+      - name: Engine-compatible pack smoke and installed CLI Docker run
+        run: pnpm release:pack-smoke:compatible --docker-image "$SMOKE_IMAGE"
 
   # Deterministic benchmark bounds (resource counts, byte and concurrency caps, behavior), not
   # timings. Wall time and RSS are printed in the job log but never gate the build.
