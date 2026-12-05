@@ -118,7 +118,8 @@ if (observation.status === "observed") {
 A tick before expiry provisions or observes the same nonpersistent sandbox. The
 provider session gets only the time remaining on the original lease, up to 45
 minutes. On expiry, `reconcile` drains the sandbox. Call `release(jobKey)` to
-drain early. Deletion needs a matching lease and session. A provider read must
+drain early. Later ticks continue the recorded drain. Deletion needs a matching
+lease and session. A provider read must
 confirm absence. Keep ticking while the operation is pending or a provider
 request fails. A lost create reply plus a 404 means the effect is unresolved.
 An operator may need to reconcile it with the provider. Start a replacement only

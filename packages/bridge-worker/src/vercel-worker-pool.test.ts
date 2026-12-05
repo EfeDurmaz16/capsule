@@ -179,6 +179,15 @@ describe("Vercel worker lease with the real SDK transport", () => {
     expect(f.calls.filter((method) => method === "DELETE")).toHaveLength(1);
   });
 
+  it("reconciles a persisted early drain before the lease expires", async () => {
+    const f = fixture();
+    await f.pool().provision(workerRequest);
+    f.loseDelete();
+    await expect(f.pool().release("work-1")).rejects.toThrow("delete reply lost");
+    expect(await f.pool().reconcile(workerRequest)).toEqual({ status: "absent" });
+    expect(f.calls.filter((method) => method === "POST")).toHaveLength(1);
+  });
+
   it("requires a read proving disappearance after accepted deletion", async () => {
     const f = fixture();
     await f.pool().provision(workerRequest);

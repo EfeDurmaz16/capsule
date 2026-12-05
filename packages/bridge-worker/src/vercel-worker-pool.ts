@@ -107,10 +107,14 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
     }
   }
 
+  function findLease(db: import("node:sqlite").DatabaseSync, name: string): Lease | undefined {
+    return db.prepare("SELECT * FROM capsule_vercel_worker_v1 WHERE name=?").get(name) as unknown as Lease | undefined;
+  }
+
   function row(db: import("node:sqlite").DatabaseSync, name: string): Lease {
-    const result = db.prepare("SELECT * FROM capsule_vercel_worker_v1 WHERE name=?").get(name);
-    if (!result) throw new Error("No durable Vercel worker ownership claim.");
-    return result as unknown as Lease;
+    const lease = findLease(db, name);
+    if (!lease) throw new Error("No durable Vercel worker ownership claim.");
+    return lease;
   }
 
   function fixedRequest(request: VercelWorkerRequest) {
@@ -215,11 +219,10 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
     release,
     async reconcile(request: VercelWorkerRequest): Promise<VercelWorkerObservation> {
       const fixed = fixedRequest(request);
-      if (now() < fixed.expiresAtMs) return provision(request);
-      await transaction((db) => {
-        if (row(db, fixed.name).config !== fixed.config) throw new Error("Vercel worker request changed under the same key.");
-      });
-      return release(request.sandbox.idempotencyKey);
+      const current = await transaction((db) => findLease(db, fixed.name));
+      if (current && current.config !== fixed.config) throw new Error("Vercel worker request changed under the same key.");
+      if (current?.draining || now() >= fixed.expiresAtMs) return release(request.sandbox.idempotencyKey);
+      return provision(request);
     }
   };
 }
