@@ -57,7 +57,9 @@ Exports:
 - `AzureContainerAppsRequestOptions` (interface)
 - `AzureServiceDeployConfig` (type)
 - `azureServiceDeployConfigSchema` (const)
+- `observeAzureServiceDeploy` (function)
 - `parseAzureServiceDeployConfig` (function)
+- `planAzureServiceDeploy` (function)
 
 ## @capsule-sdk/bridge-worker
 
@@ -247,7 +249,9 @@ Exports:
 - `CloudRunServiceDeployConfig` (type)
 - `cloudRunServiceDeployConfigSchema` (const)
 - `CloudRunServiceProviderOptions` (type)
+- `observeCloudRunServiceDeploy` (function)
 - `parseCloudRunServiceDeployConfig` (function)
+- `planCloudRunServiceDeploy` (function)
 
 ## @capsule-sdk/cloudflare
 
