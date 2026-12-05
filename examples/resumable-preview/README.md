@@ -75,7 +75,7 @@ The first successful apply returns `status: "applied"`, the provider resource ID
 
 ## Verify locally
 
-After building the packages, run `pnpm --dir "$PREVIEW" test`. The process-crash acceptance uses Bun and PostgreSQL tools (`initdb`, `pg_ctl`, `psql`) on PATH. It calls the production CLI entry function in fresh processes, substitutes loopback provider endpoints and invoker credentials, and queries real PostgreSQL. Run `bash "$PREVIEW/app/smoke.sh"` to test the container's health and database-failure responses with Docker. A managed-provider run requires the credentials and image above.
+After building the packages, run `pnpm --dir "$PREVIEW" test`. The process-crash acceptance uses Bun and PostgreSQL tools (`initdb`, `pg_ctl`, `psql`) on PATH. It calls the production CLI entry function in fresh processes, substitutes loopback provider endpoints and invoker credentials, and queries real PostgreSQL. The fixture kills separate apply processes after Neon and Cloud Run each accept a create, before either response arrives. It checks that a temporary Cloud Run 404 does not create another service, that the resumed preview serves the exact original revision from its own database branch, and that repeated cleanup leaves no owned resources. Run `bash "$PREVIEW/app/smoke.sh"` to test the container's health and database-failure responses with Docker. A managed-provider run requires the credentials and image above.
 
 ### Retain a failed preview for debugging
 

@@ -45,7 +45,7 @@ const invoke = `
   });
 `;
 
-test("a process killed after Neon commits resumes, queries the owned branch and destroys only its resources", { skip, timeout: 90_000 }, async (t) => {
+test("apply survives lost create replies from both providers and verifies the exact serving revision", { skip, timeout: 90_000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "preview-accept-"));
   let app,
     control,
@@ -93,7 +93,7 @@ test("a process killed after Neon commits resumes, queries the owned branch and 
   await writeFile(configPath, JSON.stringify(config));
   const mutations = [];
   let branch, service, child, fixtureError;
-  let crash = true;
+  let hiddenServiceReads = 0;
   control = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, "http://localhost");
@@ -114,13 +114,9 @@ test("a process killed after Neon commits resumes, queries the owned branch and 
         pg("CREATE DATABASE preview");
         pg(`ALTER DATABASE preview SET "neon.branch_id" TO '${branchId}'`);
         branch = { ...payload.branch, id: branchId, project_id: config.neonProject, protected: false, default: false };
-        if (crash) {
-          crash = false;
-          child.kill("SIGKILL");
-          res.destroy();
-          return;
-        }
-        return json({ branch }, 201);
+        assert.ok(child.kill("SIGKILL"));
+        res.destroy();
+        return;
       }
       if (path === "/neon/projects/test-project/branches/" + branchId) {
         if (!branch) return json({ message: "not found" }, 404);
@@ -163,12 +159,21 @@ test("a process killed after Neon commits resumes, queries the owned branch and 
           if ((await fetch(appOrigin + "/healthz").catch(() => null))?.ok) break;
           await delay(50);
         }
-        return json({ name: "operations/create", done: true, response: service });
+        hiddenServiceReads = 1;
+        assert.ok(child.kill("SIGKILL"));
+        res.destroy();
+        return;
       }
       if (path.startsWith("/gcp/" + services + "/")) {
         if (!service) return json({ error: { message: "not found", code: 404 } }, 404);
         assert.equal(path, "/gcp/" + service.name);
-        if (req.method === "GET") return json(service);
+        if (req.method === "GET") {
+          if (hiddenServiceReads > 0) {
+            hiddenServiceReads--;
+            return json({ error: { message: "not yet visible", code: 404 } }, 404);
+          }
+          return json(service);
+        }
         assert.equal(req.method, "DELETE");
         assert.equal(url.searchParams.get("etag"), service.etag);
         app.kill();
@@ -208,6 +213,7 @@ test("a process killed after Neon commits resumes, queries the owned branch and 
     if (expectFailure) {
       assert.notEqual(code, 0);
       assert.equal(signal, null);
+      if (expectFailure instanceof RegExp) assert.match(stderr, expectFailure);
       return;
     }
     assert.equal(code, 0, stderr);
@@ -218,6 +224,22 @@ test("a process killed after Neon commits resumes, queries the owned branch and 
   assert.equal(service, undefined);
   const pending = await run("plan");
   assert.deepEqual(pending.resources.neon, { phase: "creating", id: null });
+  await run("apply", "crash");
+  assert.ok(service, "Cloud Run accepted the service before the caller died");
+  const servicePending = await run("plan");
+  assert.equal(servicePending.owner, pending.owner);
+  assert.deepEqual(servicePending.resources.neon, { phase: "ready", id: branchId });
+  assert.deepEqual(servicePending.resources.service, { phase: "creating", id: null });
+  const createdUid = service.uid;
+  const createdRevision = service.latestReadyRevision;
+  const created = [...mutations];
+  assert.deepEqual(created, [
+    "POST /neon/projects/test-project/branches",
+    "POST /gcp/projects/test-project/locations/us-central1/services"
+  ]);
+  await run("apply", /service: recorded creating resource not visible/);
+  assert.deepEqual((await run("plan")).resources, servicePending.resources);
+  assert.deepEqual(mutations, created, "an ambiguous read must never trigger another create");
   const applied = await run("apply");
   assert.equal(applied.owner, pending.owner);
   assert.ok(service);
@@ -225,9 +247,8 @@ test("a process killed after Neon commits resumes, queries the owned branch and 
   const health = await fetch(appOrigin + "/healthz");
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { database: "ok", branchId, revision: service.latestReadyRevision });
-  assert.deepEqual(applied.health, { url: service.uri, branchId, revision: service.latestReadyRevision });
-  const created = [...mutations];
-  assert.equal(created.length, 2);
+  assert.equal(applied.resources.service.id, createdUid);
+  assert.deepEqual(applied.health, { url: service.uri, branchId, revision: createdRevision });
   assert.equal((await run("apply")).status, "unchanged");
   assert.deepEqual(mutations, created);
   const owner = service.labels["capsule-owner"];
@@ -246,4 +267,6 @@ test("a process killed after Neon commits resumes, queries the owned branch and 
   assert.equal(branch, undefined);
   assert.equal(service, undefined);
   assert.equal(mutations.length, 4);
+  assert.equal((await run("destroy")).remainingOwnedResources, 0);
+  assert.equal(mutations.length, 4, "repeated destroy must not mutate providers");
 });
