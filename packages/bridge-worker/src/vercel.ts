@@ -22,8 +22,28 @@ function nameFor(key: string): string {
   return "fabric-" + createHash("sha256").update(key).digest("hex").slice(0, 40);
 }
 
-function missing(error: unknown): boolean {
+export function isVercelSandboxMissing(error: unknown): boolean {
   return error instanceof APIError && error.response.status === 404;
+}
+
+export interface VercelConnection {
+  teamId: string;
+  projectId: string;
+  token: string;
+  fetch?: typeof globalThis.fetch;
+}
+
+export async function getVercelSandbox(
+  sdk: Pick<typeof VercelSandbox, "get">,
+  credentials: VercelConnection,
+  name: string
+): Promise<VercelSandbox | undefined> {
+  try {
+    return await sdk.get({ ...credentials, name, resume: false });
+  } catch (error) {
+    if (isVercelSandboxMissing(error)) return undefined;
+    throw error;
+  }
 }
 
 export function vercelDriver(options: VercelDriverOptions): BridgeDriver {
@@ -31,14 +51,7 @@ export function vercelDriver(options: VercelDriverOptions): BridgeDriver {
   const { account: teamId, project: projectId } = options.binding;
   const credentials = { teamId, projectId, token: options.token };
 
-  async function get(name: string): Promise<VercelSandbox | undefined> {
-    try {
-      return await sdk.get({ ...credentials, name, resume: false });
-    } catch (error) {
-      if (missing(error)) return undefined;
-      throw error;
-    }
-  }
+  const get = (name: string) => getVercelSandbox(sdk, credentials, name);
 
   const adapter: BridgeDriver["adapter"] = (hooks): CapsuleAdapter => {
     const wrap = (sandbox: VercelSandbox, policy: CapsulePolicy): Sandbox => ({
@@ -97,7 +110,7 @@ export function vercelDriver(options: VercelDriverOptions): BridgeDriver {
         try {
           await sandbox.delete({ deleteOrphanSnapshots: true });
         } catch (error) {
-          if (!missing(error)) throw error;
+          if (!isVercelSandboxMissing(error)) throw error;
         }
       }
     });
