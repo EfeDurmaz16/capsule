@@ -49,3 +49,9 @@ export {
 } from "./validate.js";
 export * from "./wire.js";
 export { vercelDriver, type VercelDriverOptions } from "./vercel.js";
+export {
+  vercelWorkerPool,
+  type VercelWorkerObservation,
+  type VercelWorkerPoolOptions,
+  type VercelWorkerRequest
+} from "./vercel-worker-pool.js";

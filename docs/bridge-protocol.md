@@ -96,3 +96,36 @@ How the worker applies the protocol:
 - Losing stdin is a shutdown with a 0 ms drain and SIGTERM one with 5 s; open requests are answered pending or unknown, nothing is cancelled at the provider, and the process exits 0. A framing error or a refused hello exits 2. When the session ends, the Docker profile kills any `docker exec` client still attached, so no CLI process outlives the worker; the command keeps running in the container. A worker killed with SIGKILL cannot do this; Fabric, which starts the worker as the leader of a process group, ends that group when it loses the worker, and an exec client and the reads (`context`, `version`, `ps`, `inspect`, `cp` out of a container) are in it. Clients of create, start and rm are left to finish, because killing one could abort the daemon's work: each starts in a process group of its own (`detached` in `runDocker`), so neither the end of the session nor a signal to the worker's group reaches it, as the specification requires of any process whose end would end or abort an effect.
 
 Evidence: `packages/bridge-worker/src/*.test.ts` run all 24 scenarios, 58 cases and 15 frames and check that every refusal left the fixture provider's effect log empty; `attach.test.ts` proves that a create whose answer died with its worker is attached by the next worker and never made again, and that its cleanup is refused without a fresh destroy grant before any effect, and `docker.test.ts` proves the same attach by operation label on the Docker profile; the pack smoke runs the packed bin outside the repository; `pnpm bridge:docker-smoke` proves the Docker profile on a local engine, and the CI job `bridge-docker-smoke` runs it with `--require` on a digest-pinned busybox the job pulls first; `benchmarks/after/bridge` holds spawn and round-trip measurements with raw data. From the other side, Fabric's `crates/fabric-bridge/tests/capsule_worker.rs` spawns this worker, replays every shared scenario over its stdio with Fabric's own framing and parser, and runs Fabric's client and journal against the fixture and Docker profiles, M4's lost create, lost destroy and unsent create included; `benchmarks/after/bridge/fabric-client` holds that run's raw timings, and `benchmarks/after/bridge/m4-reconcile` the M4 runs (the Node worker and the executable, each with and without the engine), this worker's artifact and Docker smokes and its gates.
+
+### Recoverable Vercel workers
+
+Use `vercelWorkerPool` from `@capsule-sdk/bridge-worker` in a trusted pool
+controller. Bind it to one Vercel account and project, an owner, scoped
+credentials, and a private persistent SQLite file. Keep the create request,
+including its original timestamp and TTL, in the controller's durable queue.
+
+```ts
+import { vercelWorkerPool } from "@capsule-sdk/bridge-worker";
+
+const pool = vercelWorkerPool({ binding: { account, project }, token, owner, statePath });
+const request = { sandbox: { idempotencyKey: jobKey }, requestedAtMs, ttlMs: 5 * 60_000 };
+const observation = await pool.reconcile(request);
+if (observation.status === "observed") {
+  // Hand the owned named sandbox to the controller's separate enrollment step.
+}
+```
+
+A tick before expiry provisions or observes the same nonpersistent sandbox. The
+provider session gets only the time remaining on the original lease, up to 45
+minutes. On expiry, `reconcile` drains the sandbox. Call `release(jobKey)` to
+drain early. Deletion needs a matching lease and session. A provider read must
+confirm absence. Keep ticking while the operation is pending or a provider
+request fails. A lost create reply plus a 404 means the effect is unresolved.
+An operator may need to reconcile it with the provider. Start a replacement only
+after resolving the outstanding lease.
+
+The pool owns provisioning and deletion. The caller handles worker enrollment
+and execution. The lease tag is separate from the bridge's per-job ownership
+tags. Local tests use the pinned Sandbox SDK with a fault-injecting HTTP
+transport. Cloud acceptance still requires an authorized project, a real
+command and file round trip, and verified cleanup.
