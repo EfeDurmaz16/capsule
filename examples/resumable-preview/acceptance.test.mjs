@@ -233,10 +233,7 @@ test("apply survives lost create replies from both providers and verifies the ex
   const createdUid = service.uid;
   const createdRevision = service.latestReadyRevision;
   const created = [...mutations];
-  assert.deepEqual(created, [
-    "POST /neon/projects/test-project/branches",
-    "POST /gcp/projects/test-project/locations/us-central1/services"
-  ]);
+  assert.deepEqual(created, ["POST /neon/projects/test-project/branches", "POST /gcp/projects/test-project/locations/us-central1/services"]);
   await run("apply", /service: recorded creating resource not visible/);
   assert.deepEqual((await run("plan")).resources, servicePending.resources);
   assert.deepEqual(mutations, created, "an ambiguous read must never trigger another create");
