@@ -50,10 +50,13 @@ export async function observeCloudRunServiceDeploy(config: unknown, options: Clo
   const observed = typeof port === "object" && port !== null && "containerPort" in port ? port.containerPort : undefined;
   return {
     target,
-    port: plan.port === undefined
-      ? "unspecified"
-      : target !== "match" || typeof observed !== "number"
-        ? "unreported"
-        : observed === plan.port ? "match" : "mismatch"
+    port:
+      plan.port === undefined
+        ? "unspecified"
+        : target !== "match" || typeof observed !== "number"
+          ? "unreported"
+          : observed === plan.port
+            ? "match"
+            : "mismatch"
   } as const;
 }

@@ -135,7 +135,7 @@ export class AzureContainerAppsClient {
       });
       if (!response.ok) {
         const { text } = await readBoundedText(response, maxErrorBodyBytes);
-        const data = options.hideErrorBody ? undefined : parseJson(text) as { error?: { message?: unknown } } | undefined;
+        const data = options.hideErrorBody ? undefined : (parseJson(text) as { error?: { message?: unknown } } | undefined);
         const message =
           typeof data?.error?.message === "string" ? data.error.message : `Azure Container Apps API request failed with status ${response.status}`;
         const providerError = classifyProviderError({ status: response.status, headers: response.headers, error: data });

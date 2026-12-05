@@ -7,12 +7,7 @@ plan, deploy and observation.
 
 ```ts
 import { Capsule } from "@capsule-sdk/core";
-import {
-  azureContainerApps,
-  observeAzureServiceDeploy,
-  parseAzureServiceDeployConfig,
-  planAzureServiceDeploy
-} from "@capsule-sdk/azure";
+import { azureContainerApps, observeAzureServiceDeploy, parseAzureServiceDeployConfig, planAzureServiceDeploy } from "@capsule-sdk/azure";
 
 const config = {
   name: "example-api",

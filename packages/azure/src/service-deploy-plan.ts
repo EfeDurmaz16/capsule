@@ -35,10 +35,10 @@ export async function observeAzureServiceDeploy(config: unknown, options: AzureC
     environment: target === "match" ? compareIdentifier(plan.target.environmentId, resource.properties?.environmentId) : "unreported",
     ingress: !plan.ingress
       ? "unspecified"
-      : target !== "match" || typeof ingress?.external !== "boolean" ||
-        typeof ingress.targetPort !== "number" || typeof ingress.transport !== "string"
+      : target !== "match" || typeof ingress?.external !== "boolean" || typeof ingress.targetPort !== "number" || typeof ingress.transport !== "string"
         ? "unreported"
-        : ingress.external === plan.ingress.external && ingress.targetPort === plan.ingress.targetPort &&
-          ingress.transport === plan.ingress.transport ? "match" : "mismatch"
+        : ingress.external === plan.ingress.external && ingress.targetPort === plan.ingress.targetPort && ingress.transport === plan.ingress.transport
+          ? "match"
+          : "mismatch"
   } as const;
 }

@@ -115,10 +115,14 @@ test("keeps URL user info, base path and query out of the inspection output", ()
 });
 
 test("reads the exact target and distinguishes a mismatched or defaulted port without exposing the response", async () => {
-  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(JSON.stringify({
-    name: "projects/123/locations/us-central1/services/api",
-    template: { containers: [{ ports: [{ containerPort: 9090 }], env: [{ value: "readback-sentinel" }] }] }
-  })));
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        name: "projects/123/locations/us-central1/services/api",
+        template: { containers: [{ ports: [{ containerPort: 9090 }], env: [{ value: "readback-sentinel" }] }] }
+      })
+    )
+  );
   const options = { ...target, projectNumber: "123", accessToken, fetch };
   const config = { name: "api", image, port: 8080 };
   await expect(observeCloudRunServiceDeploy(config, options)).resolves.toEqual({ target: "match", port: "mismatch" });
