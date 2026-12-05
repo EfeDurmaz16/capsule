@@ -3,41 +3,9 @@ import { createServer } from "node:http";
 import { Capsule } from "@capsule-sdk/core";
 import { GoogleAuth, OAuth2Client } from "google-auth-library";
 import { afterEach, expect, test, vi } from "vitest";
-import { serviceBody, serviceSecretEnv } from "./cloud-run-adapter.js";
-import { cloudRunServiceCreateRequest, defaultCloudRunBaseUrl } from "./cloud-run-client.js";
-import { CloudRunClient, cloudRun, parseCloudRunServiceDeployConfig, type CloudRunAdapterOptions } from "./index.js";
+import { cloudRun, parseCloudRunServiceDeployConfig, planCloudRunServiceDeploy, observeCloudRunServiceDeploy } from "./index.js";
 
 afterEach(() => vi.restoreAllMocks());
-
-/** Allowlisted view for provider conformance. Keep it out of the package entry point. */
-function inspectStrictDeploy(config: unknown, options: CloudRunAdapterOptions) {
-  const spec = parseCloudRunServiceDeployConfig(config);
-  const client = new CloudRunClient(options);
-  const body = serviceBody(spec, serviceSecretEnv(spec));
-  const request = cloudRunServiceCreateRequest(client.parent(), spec.name, body);
-  const container = body.template.containers[0];
-  const port = container?.ports?.[0];
-  return {
-    method: request.method,
-    path: request.path,
-    serviceId: request.query.serviceId,
-    endpointOrigin: new URL(options.baseUrl ?? defaultCloudRunBaseUrl).origin,
-    target: { projectId: client.projectId, location: client.location },
-    credentials: options.accessToken ? "explicit-access-token" : "application-default",
-    port: port?.containerPort,
-    portName: port?.name,
-    ingress: "provider-default",
-    environment: {
-      inline: container?.env.filter((entry) => "value" in entry).length ?? 0,
-      secretReferences: container?.env.filter((entry) => "valueSource" in entry).length ?? 0
-    },
-    provenance: {
-      target: "adapter-options",
-      endpoint: options.baseUrl === undefined ? "adapter-default" : "adapter-options",
-      port: port === undefined ? "provider-default" : "operation-config"
-    }
-  };
-}
 
 const target = { projectId: "test-project", location: "us-central1" };
 const image = "registry.example/image-sentinel";
@@ -78,7 +46,7 @@ test.each([
       ...(defaults ? { fetch: fetchToLoopback } : { baseUrl: `${localhost}/v2`, accessToken })
     };
 
-    const plan = inspectStrictDeploy(config, options);
+    const plan = planCloudRunServiceDeploy(config, options);
     expect(captures).toHaveLength(0);
     expect(getClient).not.toHaveBeenCalled();
     expect(fetchToLoopback).not.toHaveBeenCalled();
@@ -138,10 +106,27 @@ test.each([
 });
 
 test("keeps URL user info, base path and query out of the inspection output", () => {
-  const plan = inspectStrictDeploy(
+  const plan = planCloudRunServiceDeploy(
     { name: "api", image },
     { ...target, baseUrl: "https://user:credential-sentinel@example.test/path-sentinel?query-sentinel=1" }
   );
   expect(plan.endpointOrigin).toBe("https://example.test");
   expect(JSON.stringify(plan)).not.toContain("sentinel");
+});
+
+test("reads the exact target and distinguishes a mismatched or defaulted port without exposing the response", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(JSON.stringify({
+    name: "projects/123/locations/us-central1/services/api",
+    template: { containers: [{ ports: [{ containerPort: 9090 }], env: [{ value: "readback-sentinel" }] }] }
+  })));
+  const options = { ...target, projectNumber: "123", accessToken, fetch };
+  const config = { name: "api", image, port: 8080 };
+  await expect(observeCloudRunServiceDeploy(config, options)).resolves.toEqual({ target: "match", port: "mismatch" });
+  expect(String(fetch.mock.calls[0]?.[0])).toBe("https://run.googleapis.com/v2/projects/test-project/locations/us-central1/services/api");
+  await expect(observeCloudRunServiceDeploy({ ...config, ingress: "internal" }, options)).rejects.toThrow(/unsupported field/);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fetch.mockResolvedValue(new Response(JSON.stringify({ name: "projects/other/locations/us-central1/services/api" })));
+  await expect(observeCloudRunServiceDeploy(config, options)).resolves.toEqual({ target: "mismatch", port: "unreported" });
+  fetch.mockResolvedValue(new Response(JSON.stringify({ name: "projects/test-project/locations/us-central1/services/api" })));
+  await expect(observeCloudRunServiceDeploy({ name: "api", image }, options)).resolves.toEqual({ target: "match", port: "unspecified" });
 });

@@ -5,6 +5,8 @@ import { Capsule, type DeployServiceSpec } from "@capsule-sdk/core";
 import { inspectServiceDeployRequest } from "./azure-container-apps-adapter.js";
 import { azureContainerApps } from "./index.js";
 
+import { observeAzureServiceDeploy, planAzureServiceDeploy } from "./index.js";
+
 afterEach(() => vi.unstubAllEnvs());
 
 const environment = {
@@ -150,4 +152,39 @@ test.each(refused)("rejects unsupported private ingress before sending a request
   const capsule = new Capsule({ adapter: azureContainerApps(options) });
   await expect(capsule.service.deploy(spec)).rejects.toThrow(message);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("projects and reads back the exact ARM target without exposing response data", async () => {
+  const options = {
+    subscriptionId: "example", resourceGroupName: "rg", location: "eastus", environmentId: "/managedEnvironments/example",
+    accessToken: "access-sentinel",
+    fetch: vi.fn<typeof globalThis.fetch>()
+  };
+  const config = { name: "api", image: "image-sentinel", ingress: { port: 8080, visibility: "internal" } };
+  const plan = planAzureServiceDeploy(config, options);
+  expect(plan.ingress).toEqual({ external: false, targetPort: 8080, transport: "http" });
+  expect(JSON.stringify(plan)).not.toContain("sentinel");
+  expect(options.fetch).not.toHaveBeenCalled();
+  options.fetch.mockResolvedValue(new Response(JSON.stringify({
+    id: plan.path.split("?")[0], location: "eastus",
+    properties: {
+      environmentId: options.environmentId,
+      configuration: { ingress: { external: true, targetPort: 8080, transport: "http" } },
+      secret: "readback-sentinel"
+    }
+  })));
+  await expect(observeAzureServiceDeploy(config, options)).resolves.toEqual({
+    target: "match", location: "match", environment: "match", ingress: "mismatch"
+  });
+  expect(String(options.fetch.mock.calls[0]?.[0])).toContain(plan.path);
+  await expect(observeAzureServiceDeploy({ ...config, ttl: 60 }, options)).rejects.toThrow(/unsupported field/);
+  expect(options.fetch).toHaveBeenCalledTimes(1);
+  options.fetch.mockResolvedValue(new Response(JSON.stringify({ id: "/different/application" })));
+  await expect(observeAzureServiceDeploy(config, options)).resolves.toEqual({
+    target: "mismatch", location: "unreported", environment: "unreported", ingress: "unreported"
+  });
+  options.fetch.mockResolvedValue(new Response(JSON.stringify({ error: { message: "readback-sentinel" } }), { status: 403 }));
+  const failedRead = observeAzureServiceDeploy(config, options);
+  await expect(failedRead).rejects.toThrow(/status 403/);
+  await expect(failedRead).rejects.not.toThrow("readback-sentinel");
 });
