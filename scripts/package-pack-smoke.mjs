@@ -415,6 +415,27 @@ async function smokeBridgeWorkerBin(fixtureDir) {
   console.log("Packed capsule-bridge-worker passed the fixture round trip, a refusal before effect and an oversize hello.");
 }
 
+function smokePackedVercelWorkerLease(fixtureDir) {
+  const verifier = join(fixtureDir, "bridge-vercel-lease-smoke.mjs");
+  writeFileSync(
+    verifier,
+    `
+import { rejects } from "node:assert/strict";
+import { vercelWorkerPool } from "@capsule-sdk/bridge-worker";
+const pool = vercelWorkerPool({
+  binding: { account: "fixture-team", project: "fixture-project" },
+  token: "unused",
+  owner: "pack-smoke",
+  statePath: "lease.sqlite",
+  fetch: () => { throw new Error("missing local lease called the provider"); }
+});
+await rejects(pool.observe("unknown"), /No durable Vercel worker ownership claim/);
+`
+  );
+  run(process.execPath, [verifier], { cwd: fixtureDir });
+  console.log("Packed Vercel worker lease opened Node SQLite before refusing an unknown lease.");
+}
+
 const allPackages = publicPackages();
 const { included: packages, skipped } = options.respectEngines
   ? splitPackagesByEngine(allPackages, options.nodeVersion)
@@ -468,6 +489,7 @@ try {
     }
     if (tarballs.some((tarball) => tarball.name === "@capsule-sdk/bridge-worker")) {
       await smokeBridgeWorkerBin(fixtureDir);
+      smokePackedVercelWorkerLease(fixtureDir);
     }
     console.log(`Package pack smoke passed for ${tarballs.length} packages in ${basename(tempRoot)}.`);
   }

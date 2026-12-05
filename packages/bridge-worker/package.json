@@ -17,6 +17,9 @@
     "build": "tsup src/index.ts src/bin.ts --format esm && tsc -p tsconfig.json --emitDeclarationOnly",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
+  "tsup": {
+    "removeNodeProtocol": false
+  },
   "dependencies": {
     "@capsule-sdk/core": "workspace:*",
     "@capsule-sdk/docker": "workspace:*",
