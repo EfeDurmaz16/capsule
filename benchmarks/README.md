@@ -2,7 +2,7 @@
 
 Deterministic, synthetic benchmark harness for the M1 correctness and performance workstream. It records how the built packages behave under fixed workloads so the same harness can run, unchanged, before and after a fix.
 
-Everything here is mock or synthetic. Workloads use injected fake provider clients, a local fake `docker` executable (`fixtures/fake-docker`) and generated files. No provider is contacted, no credential is read and no paid resource is created. Numbers describe this harness on the recorded host only; they are not cloud latency or throughput claims.
+The default workloads are mock or synthetic. Workloads use injected fake provider clients, a local fake `docker` executable (`fixtures/fake-docker`) and generated files. No provider is contacted, no credential is read and no paid resource is created. Numbers describe this harness on the recorded host only; they are not cloud latency or throughput claims.
 
 ## Run
 
@@ -63,3 +63,18 @@ Results land in `ab/<label>/`: `report.md` (headline table), `summary.json` (eve
 | `m3-bridge-worker`            | M3-BRIDGE                 | Built `capsule-bridge-worker` on the fixture profile over real pipes: spawn to hello_ack and peak RSS; exec, create, destroy and refusal round trips                                                        |
 
 Behavioral fields (for example `bSettlesBeforeA`, `bodyCancelled`, `matchesGlobalNewestSet`) are observations, not assertions: the baseline run records current defects as data. Elapsed-time numbers are not CI gates until calibrated; resource counts and bounds are the deterministic signals.
+
+## Local Docker host density
+
+This separate, opt-in benchmark runs the built Capsule Docker adapter on a real local Engine. It requires a Unix socket, Linux cgroup v2 with `memory.peak`, and the CI BusyBox image. The benchmark never pulls an image. After building the workspace, prepare the image once if it is missing, then compare concurrency levels on an otherwise idle host.
+
+```sh
+docker pull busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+node benchmarks/docker-density.mjs --workers 1 --rounds 10 > /tmp/density-1.json
+node benchmarks/docker-density.mjs --workers 2 --rounds 10 > /tmp/density-2.json
+```
+
+- Choose 1 to 10 concurrent sandboxes and 1 to 20 rounds (default 3). A benchmark runner adds a read-only filesystem, nonroot user, private cgroup namespace, no capabilities and a 600 second container lifetime. Capsule disables networking. Before hashing 4 MiB of zeros, each exec checks its own limits of 0.25 CPU, 32 MiB and 16 processes.
+- Each round waits for the slowest worker. Compare verified hashes per second against the p95 latency your workload permits, holding rounds, engine and machine constant. Startup covers parallel Capsule create calls separately. The exec window includes CLI overhead, cgroup checks and digest verification. CPU microseconds cover only the in-container work between counter reads. Peak bytes are the largest observed per-worker cgroup lifetime peak. Neither metric describes total host consumption.
+- Inspect raw samples and counts alongside nearest-rank p50, p95 and p99. Short runs are smoke checks. A Docker Desktop or OrbStack run measures the Linux VM. This workload does not estimate how many real coding agents fit.
+- Failures stop new rounds, preserve partial data and return a nonzero exit. After Capsule destroy, Docker scans the unique run label, removes leftovers and independently checks for absence. An ambiguous create keeps cleanup unverified even after an empty scan. For a failed or interrupted run inspect `docker ps -a --filter label=capsule.benchmark.density=RUN_ID` with the reported ID before manually removing any residuals.
