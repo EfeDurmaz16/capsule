@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { DockerAdapterOptions } from "./docker-adapter.js";
+import { sandboxIntentOwner } from "@capsule-sdk/core";
+import { sandboxInspectFormat, type DockerAdapterOptions } from "./docker-adapter.js";
 import { runDocker } from "./docker-cli.js";
-import { dockerWorkerPool } from "./worker-lease.js";
+import { dockerWorkerKey, dockerWorkerPool } from "./worker-lease.js";
 
 export interface DockerWarmPoolOptions {
   /** A private file dedicated to this pool, shared by its controllers on one host. */
@@ -17,7 +18,7 @@ export interface DockerWarmPoolOptions {
   ttlMs: number;
 }
 
-type Slot = { key: string; started: number; state: "starting" | "idle" | "claimed" | "draining" };
+type Slot = { id?: string; key: string; started: number; state: "starting" | "idle" | "claimed" | "draining" };
 
 /** A fixed ceiling on all slots, including creates in flight and unconfirmed removals. */
 export function dockerWarmPool(options: DockerWarmPoolOptions, host: DockerAdapterOptions = {}) {
@@ -39,7 +40,7 @@ export function dockerWarmPool(options: DockerWarmPoolOptions, host: DockerAdapt
     try {
       db.exec(`PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS capsule_warm_config_v1 (id INTEGER PRIMARY KEY, config TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS capsule_warm_slots_v1 (key TEXT PRIMARY KEY, started INTEGER NOT NULL, state TEXT NOT NULL, dispatched INTEGER NOT NULL DEFAULT 0)`);
+        CREATE TABLE IF NOT EXISTS capsule_warm_slots_v1 (key TEXT PRIMARY KEY, started INTEGER NOT NULL, state TEXT NOT NULL, id TEXT, dispatched INTEGER NOT NULL DEFAULT 0)`);
       db.prepare("INSERT OR IGNORE INTO capsule_warm_config_v1 VALUES(1, ?)").run(config);
       if (db.prepare("SELECT config FROM capsule_warm_config_v1 WHERE id=1").get()?.config !== config)
         throw new Error("Docker warm pool binding changed. Use a dedicated state file.");
@@ -82,6 +83,31 @@ export function dockerWarmPool(options: DockerWarmPoolOptions, host: DockerAdapt
     });
   }
 
+  // A completed prefill already pinned the full container ID. Check it directly rather than
+  // repeating the create-intent recovery path (four engine probes and a label search).
+  async function checkout(slot: Slot) {
+    const id = slot.id;
+    if (!id || !/^[a-f0-9]{64}$/.test(id)) throw new Error("Missing warm worker identity.");
+    const [engine, inspected, owner] = await Promise.all([
+      runner(["info", "--format", "{{.ID}}"], { timeoutMs: 5000 }),
+      runner(["inspect", "--type", "container", "--format", sandboxInspectFormat, id], { timeoutMs: 20000 }),
+      sandboxIntentOwner(sandboxStatePath, dockerWorkerKey(engineId, tenant, slot.key))
+    ]);
+    if (engine.exitCode || engine.timedOut || engine.stdout.trim() !== engineId) throw new Error("Worker Docker Engine changed.");
+    const result: unknown = inspected.exitCode || inspected.timedOut ? null : JSON.parse(inspected.stdout);
+    if (
+      !owner ||
+      !Array.isArray(result) ||
+      result[0] !== id ||
+      result[1] !== "/capsule-warm-" + slot.key ||
+      result[2] !== image ||
+      result[3] !== "running" ||
+      result[5] !== owner
+    )
+      throw new Error("Docker warm worker ownership or state is unresolved.");
+    return { id, expiresAtMs: slot.started + ttlMs };
+  }
+
   async function remove(key: string) {
     // A failed preflight can strand a reservation before there is a lease to release.
     const pending = await transaction((db) => db.prepare("SELECT dispatched FROM capsule_warm_slots_v1 WHERE key=? AND state='draining'").get(key));
@@ -112,7 +138,7 @@ export function dockerWarmPool(options: DockerWarmPoolOptions, host: DockerAdapt
       const { slot, warm } = reservation;
       try {
         // Re-observe the exact engine, owner, running state and immutable image before checkout.
-        const { id, expiresAtMs } = await observe(slot);
+        const { id, expiresAtMs } = await (warm ? checkout(slot) : observe(slot));
         const active = await transaction((db) => db.prepare("SELECT state FROM capsule_warm_slots_v1 WHERE key=?").get(slot.key));
         if (active?.state !== "claimed" || Date.now() >= expiresAtMs) throw new Error("Docker worker expired during checkout.");
         return { id, expiresAtMs, warm, key: slot.key };
@@ -153,8 +179,8 @@ export function dockerWarmPool(options: DockerWarmPoolOptions, host: DockerAdapt
       });
       for (const slot of starting) {
         try {
-          await observe(slot);
-          await transaction((db) => db.prepare("UPDATE capsule_warm_slots_v1 SET state='idle' WHERE key=? AND state='starting'").run(slot.key));
+          const { id } = await observe(slot);
+          await transaction((db) => db.prepare("UPDATE capsule_warm_slots_v1 SET state='idle', id=? WHERE key=? AND state='starting'").run(id, slot.key));
         } catch (error) {
           errors.push(error);
         }

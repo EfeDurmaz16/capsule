@@ -11,8 +11,10 @@ function fixture({ onTestFinished }: TestContext, capacity = 1) {
   const options = { sandboxStatePath: join(dir, "pool.db"), engineId: "engine", tenant: "one", image, capacity, ttlMs: 60_000 };
   const containers = new Map<string, { owner: string; name: string; running: boolean }>();
   const fault = { blocked: false, loseStart: false, failRemove: false, beforeInfo: async () => {} };
+  const calls: string[] = [];
   let creates = 0;
   const runner = async (args: string[]) => {
+    calls.push(args[0]!);
     let stdout = "";
     switch (args[0]) {
       case "info":
@@ -57,7 +59,7 @@ function fixture({ onTestFinished }: TestContext, capacity = 1) {
     return { stdout, stderr: "", exitCode: 0 };
   };
   const client = (overrides = {}) => dockerWarmPool({ ...options, ...overrides }, { runner, checkAvailable: async () => true });
-  return { client, containers, fault, creates: () => creates, options };
+  return { client, containers, fault, calls, creates: () => creates, options };
 }
 
 test("multiple clients race for idle and cold slots without exceeding capacity or recycling a checkout", async (ctx) => {
@@ -152,4 +154,18 @@ test("rejects changed configuration before handing out an idle slot", async (ctx
     await expect(client(changed).acquire()).rejects.toThrow(/binding/);
   }
   await client().reconcile(0);
+});
+
+test("warm checkout uses just two read-only calls and rejects a changed owner", async (ctx) => {
+  const { client, containers, calls } = fixture(ctx);
+  await client().reconcile(1);
+  calls.length = 0;
+  const container = [...containers.values()][0]!;
+  const owner = container.owner;
+  container.owner = "not-ours";
+  await expect(client().acquire()).rejects.toThrow(/ownership/);
+  expect(calls).toEqual(["info", "inspect"]);
+  container.owner = owner;
+  await client().reconcile(0);
+  expect(containers.size).toBe(0);
 });

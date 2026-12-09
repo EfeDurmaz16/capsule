@@ -749,7 +749,7 @@ class DockerSandbox implements Sandbox {
 
 const sandboxRecoveryOwnerLabel = "capsule_sandbox_owner";
 const containerId = /^[0-9a-f]{64}$/;
-const sandboxInspectFormat = `[{{json .Id}},{{json .Name}},{{json .Config.Image}},{{json .State.Status}},{{json .Created}},{{json (index .Config.Labels "${sandboxRecoveryOwnerLabel}")}}]`;
+export const sandboxInspectFormat = `[{{json .Id}},{{json .Name}},{{json .Config.Image}},{{json .State.Status}},{{json .Created}},{{json (index .Config.Labels "${sandboxRecoveryOwnerLabel}")}}]`;
 
 const residualLabelKeys = [capsuleOwnerLabelKeys.operation, capsuleOwnerLabelKeys.job, dockerRunLabelKey] as const;
 
