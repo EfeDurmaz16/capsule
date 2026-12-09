@@ -10,6 +10,11 @@ export interface DockerWorkerRequest {
   ttlMs: number;
 }
 
+export function dockerWorkerKey(engineId: string, job: string | undefined, key: string) {
+  if (!key.trim()) throw new Error("Worker requires a stable create key.");
+  return JSON.stringify(["capsule.docker.worker.v1", engineId, job ?? null, key]);
+}
+
 /** Keep the request in the pool controller's durable queue. Retry with its original timestamp and key. */
 export function dockerWorkerPool(
   options: Omit<CapsuleOptions, "adapter" | "sandboxStatePath"> & { sandboxStatePath: string; engineId: string },
@@ -20,10 +25,7 @@ export function dockerWorkerPool(
   const capsule = new Capsule({ ...options, adapter: docker(host) });
   const runner = host.runner ?? runDocker;
 
-  const workerKey = (key: string) => {
-    if (!key.trim()) throw new Error("Worker requires a stable create key.");
-    return JSON.stringify(["capsule.docker.worker.v1", options.engineId, options.owner?.job ?? null, key]);
-  };
+  const workerKey = (key: string) => dockerWorkerKey(options.engineId, options.owner?.job, key);
   const assertEngine = async () => {
     const info = await runner(["info", "--format", "{{.ID}}"], { timeoutMs: 5_000 });
     if (!options.engineId || info.exitCode !== 0 || info.stdout.trim() !== options.engineId) throw new Error("Worker Docker Engine changed.");

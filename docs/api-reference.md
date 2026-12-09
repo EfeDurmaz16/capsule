@@ -644,6 +644,8 @@ Exports:
 - `DockerOutputBounds` (interface)
 - `DockerSandboxConfig` (interface)
 - `dockerSandboxConfigSchema` (const)
+- `dockerWarmPool` (function)
+- `DockerWarmPoolOptions` (interface)
 - `dockerWorkerPool` (function)
 - `DockerWorkerRequest` (interface)
 - `parseDockerSandboxConfig` (function)
