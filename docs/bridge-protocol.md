@@ -138,6 +138,46 @@ request fails. A lost create reply plus a 404 means the effect is unresolved.
 An operator may need to reconcile it with the provider. Start a replacement only
 after resolving the outstanding lease.
 
+#### Sweep abandoned Vercel workers
+
+After a controller restart, reopen the same private SQLite file with the same
+account, project and owner. The sweep can find expired leases and interrupted
+drains even when the controller lost its request list. Unexpired workers stay
+active unless a drain was already requested.
+
+```ts
+const plan = await pool.sweep(); // Local candidates only. No provider calls.
+console.log(plan.entries);
+```
+
+To run cleanup, make a separate, explicit pass. This scans current candidates
+again. Each page defaults to 50 entries and accepts a limit from 1 to 250.
+
+```ts
+let after: string | undefined;
+do {
+  const page = await pool.sweep({ apply: true, after });
+  for (const { id, status } of page.entries) console.log(id, status);
+  after = page.next;
+} while (after);
+```
+
+Use one cleanup controller per pool. It checks the nonpersistent sandbox name,
+lease tag and provider session before deletion. A lost create response can leave
+the first session unrecorded. The first matching observation pins it. The API
+deletes by name, so keep the name namespace exclusive while cleanup runs.
+An `absent` result retires the sweep entry after verified absence and retains the
+original create record. A `pending` or `failed` entry stays discoverable. Start
+the next pass from the beginning. Investigate persistent failures with the
+original key and provider account. No credential, create key or raw provider
+error appears in the report.
+
+The sweep only covers leases indexed by this pool version. A missing state file
+or legacy database without an index returns no candidates. Keep the original
+queue for older leases and reconcile those by key. A successful provision call
+on an active legacy lease adds it to the index. Never infer an empty provider
+account from an empty page.
+
 The pool owns provisioning and deletion. The caller handles worker enrollment
 and execution. The lease tag is separate from the bridge's per-job ownership
 tags. Local tests use the pinned Sandbox SDK with a fault-injecting HTTP
