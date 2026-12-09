@@ -79,7 +79,9 @@ const packedSizeBudgetBytes = {
   "@capsule-sdk/cloud-run": 17 * kib,
   "@capsule-sdk/cloudflare": 11 * kib,
   "@capsule-sdk/daytona": 6 * kib,
-  "@capsule-sdk/docker": 13 * kib,
+  // Limits measured 13852 bytes on hosted Node 22/24. Including warm pools and image clones
+  // measured 16765 bytes after pruning and pnpm pack (6a3de72, 1ebd23a, 8978e21).
+  "@capsule-sdk/docker": 17 * kib,
   "@capsule-sdk/e2b": 6 * kib,
   "@capsule-sdk/ec2": 6 * kib,
   "@capsule-sdk/ecs": 10 * kib,
