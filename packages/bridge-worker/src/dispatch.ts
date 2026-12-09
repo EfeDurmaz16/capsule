@@ -491,6 +491,7 @@ async function prepare(context: DispatchContext, runtime: OperationRuntime, requ
     if (!state.exists) throw new Refusal("provider_failed", "not_found", "the target does not exist in this scope");
     if (state.owner?.job !== request.scope.job) throw new Refusal("denied", "owner_mismatch", "the target was not created by this job");
   }
+  if (config.policy.network && driver.profile.profile !== "vercel") throw new Refusal("denied", "policy_denied", "unsupported network policy");
   if (request.action === "sandbox.create" && config.policy.images !== undefined && !config.policy.images.includes(request.params.image)) {
     throw new Refusal("denied", "policy_denied", "the image is not allowed by policy");
   }
@@ -527,6 +528,7 @@ async function prepare(context: DispatchContext, runtime: OperationRuntime, requ
   }
   const plainEnvKeys = request.action === "sandbox.create" ? Object.keys(request.params.env) : [];
   const facadePolicy: CapsulePolicy = {
+    ...(driver.profile.profile === "vercel" ? { network: config.policy.network ?? { mode: "none" } } : {}),
     ...(grant || capability.approval === "required" ? { approvals: { required: true, reason: `bridge ${request.action}` } } : {}),
     ...(secretNames.length > 0 ? { secrets: { allowed: [...plainEnvKeys, ...secretNames], redactFromLogs: true } } : {})
   };
