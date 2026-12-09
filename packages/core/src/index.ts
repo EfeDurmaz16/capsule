@@ -33,3 +33,4 @@ export {
 } from "./tracing.js";
 export * from "./types.js";
 export { sandboxIntentOwner } from "./durable-intent.js";
+export * from "./provider-health.js";
