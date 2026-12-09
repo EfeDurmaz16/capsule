@@ -10,13 +10,17 @@ function fixture({ onTestFinished }: TestContext, capacity = 1) {
   const image = "local@sha256:" + "b".repeat(64);
   const options = { sandboxStatePath: join(dir, "pool.db"), engineId: "engine", tenant: "one", image, capacity, ttlMs: 60_000 };
   const containers = new Map<string, { owner: string; name: string; running: boolean }>();
-  const fault = { blocked: false, loseStart: false, failRemove: false, beforeInfo: async () => {} };
+  const fault = { volume: false, blocked: false, loseStart: false, failRemove: false, beforeInfo: async () => {} };
   const calls: string[] = [];
   let creates = 0;
   const runner = async (args: string[]) => {
     calls.push(args[0]!);
     let stdout = "";
     switch (args[0]) {
+      case "image":
+        expect(args.at(-1)).toBe(image);
+        stdout = "sha256:" + "a".repeat(64) + (fault.volume ? " 1" : " 0");
+        break;
       case "info":
         await fault.beforeInfo();
         stdout = fault.blocked ? "other" : "engine";
@@ -168,4 +172,13 @@ test("warm checkout uses just two read-only calls and rejects a changed owner", 
   container.owner = owner;
   await client().reconcile(0);
   expect(containers.size).toBe(0);
+});
+
+test("rejects images that would leave anonymous volumes on both checkout paths", async (ctx) => {
+  const { client, creates, fault } = fixture(ctx);
+  fault.volume = true;
+  await expect(client().acquire()).rejects.toThrow(/without volumes/);
+  await expect(client().reconcile(1)).rejects.toThrow(/incomplete/);
+  expect(creates()).toBe(0);
+  await client().reconcile(0);
 });

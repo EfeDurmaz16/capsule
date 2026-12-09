@@ -59,7 +59,12 @@ export function dockerWarmPool(options: DockerWarmPoolOptions, host: DockerAdapt
     return slot;
   }
 
-  function observe(slot: Slot) {
+  async function observe(slot: Slot) {
+    // Docker creates anonymous volumes for image VOLUME instructions. They survive rm -f.
+    const base = await runner(["image", "inspect", "--format", '{{.Id}} {{if index .Config "Volumes"}}1{{else}}0{{end}}', image], { timeoutMs: 10000 });
+    if (base.exitCode !== 0 || base.timedOut || !/^sha256:[0-9a-f]{64} 0$/.test(base.stdout.trim())) {
+      throw new Error("Expected a local Docker image without volumes.");
+    }
     // Record the only effect that can allocate capacity, immediately before dispatch. This
     // fences late creates if a concurrent scale-down already retired the reservation.
     return dockerWorkerPool(binding, {

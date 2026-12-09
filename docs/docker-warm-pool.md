@@ -1,6 +1,6 @@
 # Docker warm pools
 
-Use a pool for one trusted tenant on one Docker Engine. Preload a trusted image by digest. The SDK creates containers with `--pull never` and `--network none`. The image needs a shell, `mkdir` and `sleep`. Docker alone does not isolate hostile tenants.
+Use a pool for one trusted tenant on one Docker Engine. Preload a trusted image by digest. The SDK creates containers with `--pull never` and `--network none`. The image needs a shell, `mkdir` and `sleep`. The pool refuses images that declare volumes to avoid leaving anonymous storage after release. Docker alone does not isolate hostile tenants.
 
 ```ts
 import { dockerWarmPool } from "@capsule-sdk/docker";
