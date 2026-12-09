@@ -30,6 +30,14 @@ export interface KubernetesWorkerPoolObservation {
   target?: string;
 }
 
+function pinned(image: string) {
+  return isWorkloadImage(image) && /@sha256:[a-f0-9]{64}$/.test(image);
+}
+
+function validUids(values: readonly string[]) {
+  return Array.isArray(values) && values.length <= maxWorkers && values.every((uid) => typeof uid === "string" && uid);
+}
+
 type Rollout = { previousImage: string; registered: Set<string> };
 
 /** One bounded reconciliation per call. No background loop or implicit cluster selection. */
@@ -38,7 +46,7 @@ export function kubernetesWorkerPool(options: KubernetesWorkerPoolOptions) {
   const { name: ownerName, uid: ownerUid } = options.owner;
   if (![namespace, ownerName, ownerUid].every((value) => typeof value === "string" && dnsLabel.test(value)) || ownerUid.length > 48)
     throw new Error("Expected a namespace and dedicated ConfigMap name and UID.");
-  if (!isWorkloadImage(image) || !/@sha256:[a-f0-9]{64}$/.test(image)) throw new Error("Pin the worker image by SHA-256 digest.");
+  if (!pinned(image)) throw new Error("Pin the worker image by SHA-256 digest.");
   if (!Number.isInteger(readinessPort) || readinessPort < 1 || readinessPort > 65535) throw new Error("Invalid worker readiness port.");
   if (!Number.isInteger(deadlineMs) || deadlineMs < 1 || deadlineMs > 120000) throw new Error("Invalid worker reconcile deadline.");
   const prefix = "capsule-" + ownerUid + "-";
@@ -92,16 +100,9 @@ export function kubernetesWorkerPool(options: KubernetesWorkerPoolOptions) {
     if (meta.labels[drainingLabel] !== undefined && meta.labels[drainingLabel] !== "true") throw new Error("Invalid worker drain marker.");
     const cordoned = meta.labels[drainingLabel] === "true";
     const terminal = item.status?.phase === "Failed" || item.status?.phase === "Succeeded";
-    const drift = container?.name !== "worker" || container.image !== image || container.readinessProbe?.tcpSocket?.port !== readinessPort;
-    const previous = container?.image === roll?.previousImage;
-    if (
-      roll &&
-      (slot > desired ||
-        container?.name !== "worker" ||
-        (!previous && container.image !== image) ||
-        container.readinessProbe?.tcpSocket?.port !== readinessPort)
-    )
-      throw new Error("Unexpected rollout slot, image or readiness probe.");
+    const previous = roll !== undefined && container?.image === roll.previousImage;
+    const drift = container?.name !== "worker" || (!previous && container.image !== image) || container.readinessProbe?.tcpSocket?.port !== readinessPort;
+    if (roll && (slot > desired || drift)) throw new Error("Unexpected rollout slot, image or readiness probe.");
     const ready = item.status?.phase === "Running" && item.status.conditions?.some((condition) => condition.type === "Ready" && condition.status === "True");
     let state: KubernetesWorker["state"] = ready && (!roll || roll.registered.has(uid)) ? "ready" : "pending";
     if (!roll && (terminal || drift || slot >= desired)) state = "cordoning";
@@ -175,8 +176,7 @@ export function kubernetesWorkerPool(options: KubernetesWorkerPoolOptions) {
 
   async function tick(desired: number, drainedUids: readonly string[] = [], roll?: Rollout): Promise<KubernetesWorkerPoolObservation> {
     if (!Number.isInteger(desired) || desired < 0 || desired > maxWorkers) throw new Error("Expected 0 to 100 workers.");
-    if (!Array.isArray(drainedUids) || drainedUids.length > maxWorkers || drainedUids.some((uid) => typeof uid !== "string" || !uid))
-      throw new Error("Invalid drained worker UIDs.");
+    if (!validUids(drainedUids)) throw new Error("Invalid drained worker UIDs.");
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_, reject) => {
@@ -201,10 +201,8 @@ export function kubernetesWorkerPool(options: KubernetesWorkerPoolOptions) {
     /** Keep the desired count fixed. To roll back, swap the configured and previous images. */
     async rollout(desired: number, previousImage: string, registeredUids: readonly string[], drainedUids: readonly string[] = []) {
       if (!Number.isInteger(desired) || desired < 1 || desired >= maxWorkers) throw new Error("Rollout requires 1 to 99 workers and one surge slot.");
-      if (previousImage === image || !isWorkloadImage(previousImage) || !/@sha256:[a-f0-9]{64}$/.test(previousImage))
-        throw new Error("Expected a distinct pinned previous worker image.");
-      if (!Array.isArray(registeredUids) || registeredUids.length > maxWorkers || registeredUids.some((uid) => typeof uid !== "string" || !uid))
-        throw new Error("Invalid registered worker UIDs.");
+      if (previousImage === image || !pinned(previousImage)) throw new Error("Expected a distinct pinned previous worker image.");
+      if (!validUids(registeredUids)) throw new Error("Invalid registered worker UIDs.");
       return tick(desired, drainedUids, { previousImage, registered: new Set(registeredUids) });
     }
   };
