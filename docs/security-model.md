@@ -144,3 +144,5 @@ If a capability is unsupported, Capsule should throw `UnsupportedCapabilityError
 Security-sensitive adapters should fail closed when required identity, project, region, namespace, or network configuration is missing.
 
 Receipt durability is explicit. Best-effort receipt persistence may drop failed store writes after the provider action succeeds. Required receipt persistence preflights that a store is configured and ready before adapter execution starts. A later store `write()` failure still rejects the Capsule operation after the adapter creates the receipt, so required mode detects evidence loss but is not yet a full evidence-grade transaction boundary. A stricter pre-execution evidence profile is future work.
+
+See [Cloud Run worker readiness](cloud-run-worker-observer.md) for a server side grant scoped to one worker session, attempt and service generation.

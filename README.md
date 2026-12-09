@@ -119,6 +119,8 @@ For a Docker worker pool, import `dockerWorkerPool` from `@capsule-sdk/docker` a
 
 For single-use containers that are ready before demand arrives, see [Docker warm pools](docs/docker-warm-pool.md). A shared capacity limit covers idle, checked out, starting and draining workers.
 
+If every worker needs the same executable, [prebuild a local Docker image](docs/docker-worker-prebuild.md) and pass its verified manifest digest to the pool.
+
 For a trusted Linux worker image with `/bin/cat`, pass `{ sandboxLimits: { cpu: 0.25, memoryMb: 64, pids: 16 } }` to `docker()` or as the second argument to `dockerWorkerPool()`. Docker must support private cgroup v2 namespaces with the standard 100 ms CPU period. Capsule checks Docker configuration and reads the three kernel limits after startup, on recovery and before each sandbox command. A mismatch blocks admission or execution. Keep the same limits on retries and release a recovered worker that fails verification. The check assumes a trusted image and Engine, including the entrypoint that runs before verification. Memory is in MiB and the PID cap counts threads. These options apply to sandboxes only.
 
 With `node:22-alpine` cached locally, run `CAPSULE_DOCKER_LIMITS_SMOKE=1 pnpm exec vitest run packages/docker/src/sandbox-limits.test.ts` to verify the limits, change the PID cap and check that the next command is refused.

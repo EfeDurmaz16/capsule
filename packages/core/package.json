@@ -15,7 +15,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "tsup": {
-    "removeNodeProtocol": false
+    "removeNodeProtocol": false,
+    "minifyWhitespace": true
   },
   "devDependencies": {
     "tsup": "^8.5.0",
