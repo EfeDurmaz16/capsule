@@ -335,6 +335,8 @@ Caveat: Capsule's first Vercel adapter uses inline deployment files. It supports
 
 ## Kubernetes
 
+For a scheduler that manages a pool of worker Pods, see [Reconcile Kubernetes workers](./kubernetes-worker-pool.md).
+
 Status badges: [credentials: kubeconfig or in-cluster config] [cost risk: cluster workloads and load balancers] [capabilities: job native, service native] [cleanup: kubectl delete resources]
 
 Set:
