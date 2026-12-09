@@ -117,6 +117,8 @@ The state file is local SQLite. Use a private directory on a filesystem that sup
 
 For a Docker worker pool, import `dockerWorkerPool` from `@capsule-sdk/docker` and configure its private `sandboxStatePath` and trusted `engineId`. Persist each request with its original `requestedAtMs`, `ttlMs` and sandbox specification. Call `pool.reconcile(request)` on controller ticks and after a restart. Before expiry it observes or provisions the worker. After expiry it drains the owned container. The controller must keep ticking for cleanup to run. To drain early, call `pool.release(request.sandbox.idempotencyKey)` using the same owner and engine.
 
+For single-use containers that are ready before demand arrives, see [Docker warm pools](docs/docker-warm-pool.md). A shared capacity limit covers idle, checked out, starting and draining workers.
+
 Install only the adapters you use. `@capsule-sdk/mock` is for tests and examples; it never calls real provider APIs. The full release gate is tracked in [release operations](docs/release-rollback.md).
 
 ### Verification status
