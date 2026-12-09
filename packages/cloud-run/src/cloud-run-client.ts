@@ -82,6 +82,8 @@ export interface CloudRunCondition {
 
 export interface CloudRunService {
   name: string;
+  generation?: string;
+  observedGeneration?: string;
   uid?: string;
   etag?: string;
   labels?: Record<string, string>;

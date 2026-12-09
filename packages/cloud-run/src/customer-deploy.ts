@@ -5,11 +5,11 @@ import { CloudRunClient } from "./cloud-run-client.js";
 
 const scope = "https://www.googleapis.com/auth/cloud-platform";
 const iamOrigin = "https://iamcredentials.googleapis.com";
-const runBase = "https://run.googleapis.com/v2";
+export const runBase = "https://run.googleapis.com/v2";
 const tokenLifetimeSeconds = 600;
-const numericId = /^[1-9][0-9]*$/;
-const locationId = /^[a-z][a-z0-9-]*[0-9]$/;
-const serviceId = /^[a-z](?:[a-z0-9-]{0,47}[a-z0-9])?$/;
+export const numericId = /^[1-9][0-9]*$/;
+export const locationId = /^[a-z][a-z0-9-]*[0-9]$/;
+export const serviceId = /^[a-z](?:[a-z0-9-]{0,47}[a-z0-9])?$/;
 const deterministicRejections = new Set([400, 401, 403, 404, 409, 412]);
 const digestImage = /^[a-z0-9.-]+(?::[0-9]+)?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/;
 
@@ -50,7 +50,7 @@ async function brokerAuthorization(): Promise<string | null> {
   return (await client.getRequestHeaders()).get("authorization");
 }
 
-function withDeadline<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
+export function withDeadline<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const abort = () => reject(signal.reason);
     signal.addEventListener("abort", abort, { once: true });
@@ -59,8 +59,14 @@ function withDeadline<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-async function mintLease(grant: CustomerDeployGrant, deps: CustomerDeployDependencies, now: () => number) {
-  const signal = AbortSignal.timeout(deps.timeoutMs ?? 10_000);
+export async function mintLease(
+  grant: Pick<CustomerDeployGrant, "serviceAccountUniqueId" | "expiresAtMs">,
+  deps: Pick<CustomerDeployDependencies, "fetch" | "getBrokerAuthorization" | "timeoutMs">,
+  now: () => number,
+  cancellation?: AbortSignal
+) {
+  const timeout = AbortSignal.timeout(deps.timeoutMs ?? 10_000);
+  const signal = cancellation ? AbortSignal.any([timeout, cancellation]) : timeout;
   const authorization = await withDeadline((deps.getBrokerAuthorization ?? brokerAuthorization)(), signal);
   const startedAt = now();
   if (!authorization?.startsWith("Bearer ") || startedAt >= grant.expiresAtMs || signal.aborted) return;
