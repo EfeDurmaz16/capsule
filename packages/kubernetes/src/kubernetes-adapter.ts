@@ -133,13 +133,15 @@ type KubernetesRequestOptions = k8s.ConfigurationOptions<k8s.ObservableMiddlewar
 // started there with no signal to cancel it, so a hung plugin outlives the deadline. Capsule stops
 // waiting at the deadline all the same, and the middleware drops a request whose signal has already
 // aborted before the HTTP library sees it, so a plugin that answers late sends nothing.
-function abortableRequest(signal: AbortSignal): KubernetesRequestOptions {
+/** @internal */
+export function abortableRequest(signal: AbortSignal, contentType?: string): KubernetesRequestOptions {
   return {
     middleware: [
       {
         pre: (request) => {
           if (signal.aborted) return new k8s.Observable(Promise.reject(signal.reason));
           request.setSignal(signal);
+          if (contentType) request.setHeaderParam("Content-Type", contentType);
           return new k8s.Observable(Promise.resolve(request));
         },
         post: (response) => new k8s.Observable(Promise.resolve(response))
@@ -814,6 +816,7 @@ function validateLogLimit(limit: number | undefined): void {
 // target and line are unique), trimming once the buffer passes twice the cap keeps exactly the entries a
 // sort after every source kept, with about one sort per `cap` entries instead of one per source of a
 // growing array (PERF-05). Exported for its unit test only.
+/** @internal */
 export class NewestWindow<T> {
   private entries: T[] = [];
 

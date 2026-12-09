@@ -742,6 +742,10 @@ Exports:
 - `kubernetesJobConfigSchema` (const)
 - `KubernetesServiceDeployConfig` (interface)
 - `kubernetesServiceDeployConfigSchema` (const)
+- `KubernetesWorker` (interface)
+- `kubernetesWorkerPool` (function)
+- `KubernetesWorkerPoolObservation` (interface)
+- `KubernetesWorkerPoolOptions` (interface)
 - `parseKubernetesJobConfig` (function)
 - `parseKubernetesServiceDeployConfig` (function)
 
