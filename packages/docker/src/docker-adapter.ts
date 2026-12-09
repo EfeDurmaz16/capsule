@@ -36,6 +36,8 @@ type DockerRunner = (args: string[], options?: RunDockerOptions) => Promise<Dock
 
 export interface DockerAdapterOptions {
   defaultImage?: string;
+  /** For trusted Linux sandbox images with /bin/cat and private cgroup v2. Checked before admission and exec. */
+  sandboxLimits?: { cpu: number; memoryMb: number; pids: number };
   /** `docker create --pull` policy for sandbox.create; "never" fails on a missing image instead of contacting a registry. */
   pull?: "always" | "missing" | "never";
   // Seams for tests and custom hosts: override the docker CLI runner and the daemon reachability probe.
@@ -107,6 +109,7 @@ interface DockerSandboxCreateArgsInput {
   networkNone?: boolean;
   exposedPorts?: CreateSandboxSpec["exposedPorts"];
   pull?: DockerAdapterOptions["pull"];
+  limits?: SandboxLimits;
 }
 
 const provider = "docker";
@@ -205,6 +208,58 @@ function resourceArgs(resources?: { cpu?: number; memoryMb?: number }): string[]
   return [...(resources?.memoryMb ? ["--memory", `${resources.memoryMb}m`] : []), ...(resources?.cpu ? ["--cpus", String(resources.cpu)] : [])];
 }
 
+type SandboxLimits = NonNullable<DockerAdapterOptions["sandboxLimits"]>;
+
+function checkedLimits(input: SandboxLimits): SandboxLimits {
+  const { cpu, memoryMb, pids } = input;
+  if (typeof cpu !== "number" || cpu < 0.01 || Math.round(cpu * 1000) / 1000 !== cpu || !Number.isSafeInteger(Math.round(cpu * 1e9))) {
+    throw new AdapterExecutionError("sandboxLimits.cpu requires at least 0.01 CPUs in whole millicores.");
+  }
+  if (!Number.isSafeInteger(memoryMb) || memoryMb < 6 || !Number.isSafeInteger(memoryMb * 1048576)) {
+    throw new AdapterExecutionError("sandboxLimits.memoryMb requires a whole number of MiB, at least 6.");
+  }
+  if (!Number.isSafeInteger(pids) || pids < 3) throw new AdapterExecutionError("sandboxLimits.pids requires at least 3 tasks.");
+  return { cpu, memoryMb, pids };
+}
+
+// Pin a name to the inspected container before executing. A trusted image reads the kernel's
+// effective limits too: a daemon can accept flags while the host lacks a controller.
+async function verifyLimits(
+  runner: DockerRunner,
+  id: string,
+  limits: SandboxLimits,
+  remaining: () => number | undefined = () => undefined,
+  signal?: AbortSignal
+): Promise<string> {
+  if (id.startsWith("-")) throw new AdapterExecutionError("Invalid Docker sandbox identifier.");
+  const options = () => ({ timeoutMs: Math.min(5000, remaining() ?? 5000), signal });
+  const format = "{{.Id}} {{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}} {{.HostConfig.CgroupnsMode}}";
+  const inspect = await runner(["inspect", "--type", "container", "--format", format, id], options());
+  const [actualId] = inspect.stdout.trim().split(" ");
+  const bytes = limits.memoryMb * 1048576;
+  if (
+    inspect.exitCode !== 0 ||
+    inspect.timedOut ||
+    !actualId ||
+    !containerId.test(actualId) ||
+    inspect.stdout.trim() !== `${actualId} ${Math.round(limits.cpu * 1e9)} ${bytes} ${limits.pids} private`
+  ) {
+    throw new AdapterExecutionError("Docker did not confirm the required sandbox limits.");
+  }
+  const files = ["cpu.max", "memory.max", "pids.max"].map((name) => "/sys/fs/cgroup/" + name);
+  const probe = await runner(["exec", actualId, "/bin/cat", ...files], { ...options(), outputBounds: dockerOutputBounds({ maxBytes: 256 }, {}) });
+  const expectedQuota = Math.round(limits.cpu * 100000);
+  if (
+    probe.exitCode !== 0 ||
+    probe.timedOut ||
+    probe.truncation?.stdout.truncated ||
+    probe.stdout.trim() !== `${expectedQuota} 100000\n${bytes}\n${limits.pids}`
+  ) {
+    throw new AdapterExecutionError("Docker cgroup v2 limits missing or different from the required sandbox limits.");
+  }
+  return actualId;
+}
+
 function labelArgs(labels?: Record<string, string>): string[] {
   return Object.entries(labels ?? {}).flatMap(([key, value]) => ["--label", `${key}=${value}`]);
 }
@@ -239,6 +294,7 @@ export function dockerSandboxCreateArgs(input: DockerSandboxCreateArgsInput): st
     "--workdir",
     input.workdir,
     ...(input.pull ? ["--pull", input.pull] : []),
+    ...(input.limits ? [...resourceArgs(input.limits), "--pids-limit", String(input.limits.pids), "--cgroupns", "private"] : []),
     ...(input.networkNone ? ["--network", "none"] : []),
     ...publishPortArgs(input.exposedPorts),
     ...labelArgs(input.labels),
@@ -590,7 +646,8 @@ class DockerSandbox implements Sandbox {
   constructor(
     readonly handle: SandboxHandle,
     private readonly context: AdapterContext,
-    private readonly runner: DockerRunner
+    private readonly runner: DockerRunner,
+    private readonly limits?: SandboxLimits
   ) {}
 
   async exec(spec: ExecSpec): Promise<ExecResult> {
@@ -608,11 +665,20 @@ class DockerSandbox implements Sandbox {
     // bounds.deadlineMs bounds the whole exec, not only the capture: when it expires the runner kills the
     // docker CLI as a timeout does. The deadline is read from the resolved bounds, which validated it.
     const deadlineMs = spec.bounds?.deadlineMs === undefined ? undefined : outputBounds.stdout.deadlineMs;
+    const began = performance.now();
+    const remaining = () => {
+      if (deadlineMs === undefined || !this.limits) return deadlineMs;
+      const left = deadlineMs - Math.floor(performance.now() - began);
+      if (left <= 0) throw new AdapterExecutionError("Docker exec deadline expired during limit verification.");
+      return left;
+    };
+    const target = this.limits ? await verifyLimits(this.runner, this.handle.id, this.limits, remaining, spec.signal) : this.handle.id;
+    spec.signal?.throwIfAborted();
     let result: DockerCommandResult;
     try {
-      result = await this.runner(["exec", ...interactive, ...(spec.cwd ? ["--workdir", spec.cwd] : []), ...envArgs(spec.env), this.handle.id, ...command], {
+      result = await this.runner(["exec", ...interactive, ...(spec.cwd ? ["--workdir", spec.cwd] : []), ...envArgs(spec.env), target, ...command], {
         timeoutMs: spec.timeoutMs,
-        ...(deadlineMs === undefined ? {} : { deadlineMs }),
+        ...(deadlineMs === undefined ? {} : { deadlineMs: remaining() }),
         ...(spec.signal ? { signal: spec.signal } : {}),
         input: spec.input,
         outputBounds
@@ -775,6 +841,7 @@ export function parseLabeledContainers(stdout: string): LabeledResource[] {
 }
 
 export function docker(options: DockerAdapterOptions = {}): CapsuleAdapter {
+  const limits = options.sandboxLimits === undefined ? undefined : checkedLimits(options.sandboxLimits);
   const runner: DockerRunner = options.runner ?? runDocker;
   const checkAvailable = options.checkAvailable ?? dockerAvailable;
   return {
@@ -806,7 +873,7 @@ export function docker(options: DockerAdapterOptions = {}): CapsuleAdapter {
           }
           const engine = result.stdout.trim();
           if (!/^[A-Za-z0-9:-]+$/.test(engine)) throw new AdapterExecutionError("Docker did not report a stable Engine ID.");
-          return JSON.stringify([engine, options.pull ?? "missing", context.policy.network?.mode === "none"]);
+          return JSON.stringify([engine, options.pull ?? "missing", context.policy.network?.mode === "none", ...(limits ? [limits] : [])]);
         },
         async observe(spec, owner, context) {
           const listed = await runner(["ps", "-a", "--no-trunc", "--filter", `label=${sandboxRecoveryOwnerLabel}=${owner}`, "--format", "{{.ID}}"], {
@@ -837,13 +904,14 @@ export function docker(options: DockerAdapterOptions = {}): CapsuleAdapter {
           ) {
             return null;
           }
+          if (limits) await verifyLimits(runner, id, limits);
           const handle: SandboxHandle = {
             id,
             provider,
             createdAt,
             metadata: { image, name: spec.name, exposedPorts: spec.exposedPorts ?? [] }
           };
-          return new DockerSandbox(handle, context, runner);
+          return new DockerSandbox(handle, context, runner, limits);
         }
       },
       supportsExecAbort: true,
@@ -862,6 +930,7 @@ export function docker(options: DockerAdapterOptions = {}): CapsuleAdapter {
             labels: { ...(spec.labels ?? {}), ...(capsuleOperationTags({ idempotencyKey: spec.idempotencyKey, capabilityPath: "sandbox.create" }) ?? {}) },
             networkNone: context.policy.network?.mode === "none",
             exposedPorts: spec.exposedPorts,
+            limits,
             pull: options.pull
           }),
           { timeoutMs: spec.timeoutMs }
@@ -897,6 +966,7 @@ export function docker(options: DockerAdapterOptions = {}): CapsuleAdapter {
           if (start.exitCode !== 0) {
             throw dockerCliError(`docker start failed: ${start.stderr}`, start);
           }
+          if (limits) await verifyLimits(runner, id, limits);
           const handle: SandboxHandle = {
             id,
             provider,
@@ -913,7 +983,7 @@ export function docker(options: DockerAdapterOptions = {}): CapsuleAdapter {
               resource: { id, name, status: "running" }
             });
           }
-          return new DockerSandbox(handle, context, runner);
+          return new DockerSandbox(handle, context, runner, limits);
         } catch (error) {
           if (error instanceof UnknownOutcomeError) throw error;
           return await rollbackCreatedContainer(runner, locator, error);
@@ -927,7 +997,7 @@ export function docker(options: DockerAdapterOptions = {}): CapsuleAdapter {
           throw dockerCliError(`docker inspect failed while attaching: ${inspected.stderr}`, inspected);
         }
         const handle: SandboxHandle = { id: spec.id, provider, createdAt: inspected.stdout.trim(), metadata: { attached: true } };
-        return new DockerSandbox(handle, context, runner);
+        return new DockerSandbox(handle, context, runner, limits);
       }
     },
     job: {
