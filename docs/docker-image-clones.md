@@ -38,3 +38,5 @@ CAPSULE_CLONE_LOCAL=1 CAPSULE_CLONE_COUNT=20 pnpm exec vitest run packages/docke
 ```
 
 The test writes a different answer at the same path in every clone, checks the result, records Docker's reported writable bytes, injects a callback failure in a second batch and checks that no containers remain for the job. Writable bytes exclude shared layers and do not measure physical host disk consumption.
+
+One local OrbStack run on a shared development host completed all 20 BusyBox callbacks with two slots. Nearest-rank ready time was 4,830 ms at p50 and 7,803 ms at p95. Docker reported 4,096 writable bytes per clone after its tiny file write. A separate failing batch left no containers for the job. This run includes repeated Docker CLI startup and durable lease checks under load. It establishes a baseline for this fixture only.

@@ -631,6 +631,7 @@ Exports:
 - `DockerAdapterOptions` (interface)
 - `dockerAvailable` (function)
 - `dockerCapabilities` (const)
+- `DockerCloneBatch` (interface)
 - `DockerCommandResult` (interface)
 - `DockerOutputBounds` (interface)
 - `DockerSandboxConfig` (interface)
@@ -640,6 +641,7 @@ Exports:
 - `parseDockerSandboxConfig` (function)
 - `runDocker` (function)
 - `RunDockerOptions` (interface)
+- `withDockerImageClones` (function)
 
 ## @capsule-sdk/e2b
 
