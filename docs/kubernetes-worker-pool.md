@@ -36,3 +36,26 @@ After an error, repeat reconciliation against the current desired count. A lost 
 To shut down, reconcile zero until the action is stable and the inventory is empty. Keep the owner ConfigMap until then. Removing it early can trigger Kubernetes garbage collection outside the drain protocol. External eviction or namespace deletion also bypasses that protocol.
 
 Run `pnpm exec vitest run packages/kubernetes/src/worker-pool.test.ts` for local checks using the installed Kubernetes SDK against an in-memory HTTP fixture. They do not start a cluster or contact a provider.
+
+## Roll a worker image
+
+Use a single writer and keep the worker count fixed for the rollout. Reserve one extra Pod of quota. Begin with a stable pool of 1 to 99 workers. Both images must be pinned by digest and use the same readiness port.
+
+```ts
+// On each tick, get fresh UID sets from the scheduler.
+const next = workers(client, uid, nextImage);
+const result = await next.rollout(10, currentImage, registeredUids, drainedUids);
+```
+
+Use only `rollout` during the change. Ordinary `reconcile` treats the previous image as drift and would bypass the availability guard. Keep reporting the old workers as registered while they serve traffic. Count a new UID as registered only after its scheduler handshake and any application health checks. Kubernetes must also report Ready. A UID in `drainedUids` is a permanent scheduling fence and a confirmation of zero active jobs.
+
+The first tick creates one extra worker. Once all other slots are ready, Capsule cordons one old worker. It waits for the exact UID to drain and disappear, then fills that slot with the new image. It waits for readiness again before moving on. After all ordinary slots have changed, the spare follows the same drain protocol. Resume ordinary reconciliation when the action is `stable`.
+
+If the spare fails before the first cordon, all original workers stay in service. A failed replacement in a regular slot blocks further cordons. To roll back, keep the same owner and count, and reverse the images on subsequent ticks:
+
+```ts
+const original = workers(client, uid, currentImage);
+await original.rollout(10, nextImage, registeredUids, drainedUids);
+```
+
+Rollback is explicit. The scheduler decides when a pending worker has taken too long. A cordon already persisted stays in effect across a restart or rollback. The controller finishes that drain after acknowledgment. It never force deletes a busy Pod. Readiness is observed before cordon, so external failures can still reduce capacity. Multiple concurrent failures can stall a rollout and require operator recovery. This updates worker Pods, not node operating systems.

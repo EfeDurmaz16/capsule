@@ -163,3 +163,94 @@ it("withdraws a ready worker on image drift before requesting drain", async () =
   expect(await replacement.reconcile(1)).toMatchObject({ action: "cordon", workers: [{ state: "cordoning" }] });
   expect(await replacement.reconcile(1)).toMatchObject({ action: "wait", workers: [{ state: "draining" }] });
 });
+
+const nextImage = "registry.test/runner@sha256:" + "b".repeat(64);
+const online = { phase: "Running", conditions: [{ type: "Ready", status: "True" }] };
+async function startRoll() {
+  const f = fixture();
+  await f.pool.reconcile(2);
+  await f.pool.reconcile(2);
+  for (const pod of f.pods) pod.status = online;
+  const replacement = () => kubernetesWorkerPool({ ...f.options, image: nextImage });
+  const registered = () => f.pods.map((p) => p.metadata!.uid!);
+  const tick = (drained: string[] = []) => replacement().rollout(2, image, registered(), drained);
+  return { ...f, replacement, registered, tick };
+}
+
+it("uses one spare and waits for scheduler registration and exact drain acknowledgment on every restart", async () => {
+  const { pods, tick, replacement, requests } = await startRoll();
+  expect(await tick()).toMatchObject({ action: "create", target: "capsule-owner-1-2" });
+  expect((await tick()).action).toBe("wait");
+  pods[2].status = online;
+  expect((await replacement().rollout(2, image, ["pod-1", "pod-2"])).action).toBe("wait");
+  for (const uid of ["pod-1", "pod-2", "pod-3"]) {
+    expect(pods).toHaveLength(3);
+    const victim = pods.find((p) => p.metadata!.uid === uid)!;
+    const before = await tick();
+    expect(before).toMatchObject({ action: "cordon", target: victim.metadata!.name });
+    expect(before.workers.filter((w) => w.state === "ready")).toHaveLength(2);
+    expect((await tick(["another-pod"])).action).toBe("wait");
+    expect((await tick([uid])).action).toBe("delete");
+    expect((await tick([uid])).action).toBe("wait");
+    pods.splice(pods.indexOf(victim), 1);
+    if (uid !== "pod-3") {
+      expect((await tick()).action).toBe("create");
+      expect((await tick()).action).toBe("wait");
+      pods[2].status = online;
+    }
+  }
+  expect((await tick()).action).toBe("stable");
+  expect(pods.map((p) => p.spec!.containers[0].image)).toEqual([nextImage, nextImage]);
+  expect(requests.filter((r) => r.startsWith("DELETE"))).toHaveLength(3);
+});
+
+it("keeps both originals on a failed surge, then rolls back only the failed UID after acknowledgment", async () => {
+  const { pool, pods, control, tick, registered } = await startRoll();
+  control.lost = true;
+  await expect(tick()).rejects.toThrow("lost response");
+  pods[2].status = { phase: "Failed" };
+  expect((await tick()).action).toBe("wait");
+  expect(pods).toHaveLength(3);
+  const rollback = (drained: string[] = []) => pool.rollout(2, nextImage, registered(), drained);
+  expect(await rollback()).toMatchObject({ action: "cordon", target: "capsule-owner-1-2" });
+  expect((await rollback(["pod-2"])).action).toBe("wait");
+  control.conflict = true;
+  await expect(rollback(["pod-3"])).rejects.toMatchObject({ code: 409 });
+  control.conflict = false;
+  expect((await rollback(["pod-3"])).action).toBe("delete");
+  pods.pop();
+  expect((await rollback()).action).toBe("stable");
+  expect(pods.map((p) => p.metadata!.uid)).toEqual(["pod-1", "pod-2"]);
+});
+
+it("rolls back a failed normal slot without removing the ready spare first", async () => {
+  const { pool, pods, tick, registered } = await startRoll();
+  await tick();
+  pods[2].status = online;
+  await tick();
+  await tick(["pod-1"]);
+  pods.shift();
+  await tick();
+  pods[2].status = { phase: "Failed" };
+  expect((await tick()).action).toBe("wait");
+  const rollback = (drained: string[] = []) => pool.rollout(2, nextImage, registered(), drained);
+  expect(await rollback()).toMatchObject({ action: "cordon", target: "capsule-owner-1-0" });
+  expect((await rollback(["pod-4"])).action).toBe("delete");
+  pods.pop();
+  expect((await rollback()).action).toBe("create");
+  expect(pods[2].spec!.containers[0].image).toBe(image);
+  expect((await rollback()).action).toBe("wait");
+  pods[2].status = online;
+  expect(await rollback()).toMatchObject({ action: "cordon", target: "capsule-owner-1-2" });
+});
+
+it("rejects foreign inventory and unapproved revisions before any rollout mutation", async () => {
+  const { pods, tick, replacement, requests } = await startRoll();
+  await expect(replacement().rollout(100, image, [])).rejects.toThrow("surge");
+  await expect(replacement().rollout(2, "runner:latest", [])).rejects.toThrow("pinned");
+  pods[0].spec!.containers[0].image = "registry.test/foreign@sha256:" + "c".repeat(64);
+  await expect(tick()).rejects.toThrow("Unexpected rollout");
+  pods[0].metadata!.ownerReferences![0].uid = "other";
+  await expect(tick()).rejects.toThrow("ownership");
+  expect(requests.filter((r) => !r.startsWith("GET"))).toHaveLength(2);
+});
