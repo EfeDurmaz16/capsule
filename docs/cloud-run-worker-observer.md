@@ -37,7 +37,7 @@ The server's Application Default Credentials need permission to mint tokens for 
 
 The grant must expire within ten minutes. Recheck the binding before obtaining credentials, immediately before each provider request and before releasing the result. Call `observer.revoke()` to permanently close this local handle and cancel pending requests. Revoke in the scheduler as well for other processes and restarts. Already minted tokens retain their own IAM lifetime. An in flight request may already have reached Google.
 
-Only a matching [service](https://cloud.google.com/run/docs/reference/rest/v2/projects.locations.services) name, UID and generation can yield a rollout status. A reconciled success must also report that exact observed generation. Bind the numeric project path returned by the API. An alias or replacement service fails closed.
+Only a matching [service](https://cloud.google.com/run/docs/reference/rest/v2/projects.locations.services) name, UID and generation can yield a rollout status. A reconciled success must also report that exact observed generation. After a failed reconciliation, the observed generation can still refer to the last successful deployment. A terminal failure on the requested generation takes precedence once reconciliation ends. Bind the numeric project path returned by the API. An alias or replacement service fails closed.
 
 | Result   | Meaning                                                                     |
 | -------- | --------------------------------------------------------------------------- |

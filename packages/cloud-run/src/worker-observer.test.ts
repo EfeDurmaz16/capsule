@@ -129,6 +129,8 @@ test.each([
   [{ observedGeneration: "8" }, "pending"],
   [{ reconciling: true }, "pending"],
   [{ terminalCondition: { state: "CONDITION_FAILED" } }, "failed"],
+  [{ observedGeneration: "8", terminalCondition: { state: "CONDITION_FAILED" } }, "failed"],
+  [{ observedGeneration: "8", reconciling: true, terminalCondition: { state: "CONDITION_FAILED" } }, "pending"],
   [{ terminalCondition: null }, "unknown"]
 ] as const)("projects only bounded status for %j", async (patch, status) => {
   const { request, deps, observer } = fixture();
