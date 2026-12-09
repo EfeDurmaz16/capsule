@@ -126,3 +126,31 @@ Provider selection docs must stay public and secret-free:
 - persist receipts only after checking they contain no raw secrets or connection strings.
 
 Support level is about the adapter contract. Credential availability is about whether the current operator can verify that provider today. Keep those separate.
+
+## Route new work using startup health
+
+Use `selectHealthyProvider` before the first mutation. Pass only targets already approved for this workload, tenant, region and data policy, in preference order. Use unique public aliases for the exact account and region bindings. The operator supplies trusted, comparable probe measurements for each binding in chronological order, with integer milliseconds on a common clock. A failed probe has `startupMs: null`. Keep the two latest results, including failures.
+
+```ts
+import { selectHealthyProvider } from "@capsule-sdk/core";
+
+const approved = [
+  { id: "primary", capsule: primary, samples: primaryProbes },
+  { id: "backup", capsule: backup, samples: backupProbes }
+];
+const decision = selectHealthyProvider(approved, {
+  required: ["job.run", "job.status"],
+  nowMs: Date.now(),
+  maxAgeMs: 60_000,
+  maxStartupMs: 3_000
+});
+const target = approved.find(({ id }) => id === decision.selected);
+if (!target) throw new Error("No healthy target");
+// Persist the binding for this new operation before dispatch.
+await saveBinding(operationKey, target.id);
+await target.capsule.job.run({ image, idempotencyKey: operationKey });
+```
+
+The selector checks up to 64 targets and 64 required capabilities, all native. A single failed or slow probe removes a target from consideration. Two distinct recent successes at or below the limit admit it again. Missing, stale or future evidence cannot authorize a target. The decision lists a reason per alias and contains no adapter or credentials.
+
+Selection performs no I/O. The application owns the probe window and must atomically claim a new operation before dispatch. On a retry, recover the saved binding and reconcile with that provider. Never select a different target for an ambiguous write. The normal Capsule policy still applies at execution.
