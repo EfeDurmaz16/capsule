@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { Sandbox } from "@vercel/sandbox";
 import { getVercelSandbox, isVercelSandboxMissing, type VercelConnection } from "./vercel.js";
+import { createDeadlineMs, deferCreates, finishCreate, reserveCreate } from "./vercel-create-gate.js";
 
 const leaseTag = "capsule.worker-lease";
 const maxTtlMs = 45 * 60_000;
@@ -69,6 +70,10 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
       // arrive after a concurrent drain removed the first sandbox. Observe instead.
       try {
         const response = await scopedFetch(input, init);
+        if (init.method === "POST" && (response.status === 429 || response.status === 503)) {
+          const retryAfter = response.headers.get("retry-after");
+          await transaction((db) => deferCreates(db, account, retryAfter, now()));
+        }
         if (response.status === 429 || response.status >= 500) {
           controller.abort(new Error(`Vercel worker mutation returned HTTP ${response.status}; verify by observation.`));
         }
@@ -157,7 +162,7 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
       if (sandbox?.status === "running" && !current.draining && now() < current.expiresAtMs) {
         return { status: "observed", id: current.name, expiresAtMs: current.expiresAtMs };
       }
-      if (!sandbox && (current.session || !current.sent)) return { status: "absent" };
+      if (!sandbox && (current.session || (current.draining && !current.sent))) return { status: "absent" };
       return { status: "pending", id: current.name, expiresAtMs: current.expiresAtMs };
     });
   }
@@ -169,7 +174,7 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
 
   async function provision(request: VercelWorkerRequest): Promise<VercelWorkerObservation> {
     const { name, config, expiresAtMs } = fixedRequest(request);
-    const { lease, send } = await transaction((db) => {
+    const { lease, send, deferred, admittedAt } = await transaction((db) => {
       if (now() >= expiresAtMs) throw new Error("Vercel worker request has expired.");
       db.prepare("INSERT INTO capsule_vercel_worker_v1 (name, claim, config, expiresAtMs) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO NOTHING").run(
         name,
@@ -180,25 +185,36 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
       const current = row(db, name);
       if (current.config !== config) throw new Error("Vercel worker request changed under the same key.");
       if (current.draining) throw new Error("Vercel worker is draining.");
+      const admittedAt = now();
+      if (!current.sent && !reserveCreate(db, account, current.claim, admittedAt)) {
+        return { lease: current, send: false, deferred: true, admittedAt };
+      }
       // Claim the sole create before calling the provider. After an ambiguous reply or process crash,
       // retries only observe this name; an initial 404 cannot prove the original request will not land.
       if (!current.sent) db.prepare("UPDATE capsule_vercel_worker_v1 SET sent=1 WHERE name=?").run(name);
-      return { lease: current, send: !current.sent };
+      return { lease: current, send: !current.sent, deferred: false, admittedAt };
     });
+    if (deferred) return { status: "pending", id: name, expiresAtMs };
     if (send) {
-      const timeout = expiresAtMs - now();
-      if (timeout <= 0) throw new Error("Vercel worker request expired before dispatch.");
-      const { credentials, signal } = mutation();
-      await Sandbox.create({
-        ...credentials,
-        signal,
-        name,
-        persistent: false,
-        timeout,
-        resources: { vcpus: 1 },
-        tags: { [leaseTag]: lease.claim },
-        ...(request.sandbox.image === undefined ? {} : { image: request.sandbox.image })
-      });
+      try {
+        const dispatchAt = now();
+        const timeout = expiresAtMs - dispatchAt;
+        const remaining = Math.min(timeout, admittedAt + createDeadlineMs - dispatchAt);
+        if (remaining <= 0) throw new Error("Vercel worker request expired before dispatch.");
+        const { credentials, signal } = mutation();
+        await Sandbox.create({
+          ...credentials,
+          signal: AbortSignal.any([signal, AbortSignal.timeout(remaining)]),
+          name,
+          persistent: false,
+          timeout,
+          resources: { vcpus: 1 },
+          tags: { [leaseTag]: lease.claim },
+          ...(request.sandbox.image === undefined ? {} : { image: request.sandbox.image })
+        });
+      } finally {
+        await transaction((db) => finishCreate(db, account, lease.claim));
+      }
     }
     return noteObservation(lease, await lookup(lease));
   }
@@ -209,6 +225,7 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
       db.prepare("UPDATE capsule_vercel_worker_v1 SET draining=1 WHERE name=?").run(current.name);
       return current;
     });
+    if (!lease.sent) return { status: "absent" };
     const { credentials, signal } = mutation();
     const sandbox = await lookup(lease, credentials);
     if (!sandbox) return noteObservation(lease, sandbox);

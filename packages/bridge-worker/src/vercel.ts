@@ -1,8 +1,17 @@
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { Readable } from "node:stream";
-import { APIError, Sandbox as VercelSandbox } from "@vercel/sandbox";
-import { CaptureBudget, ProviderValidationError, resolveExecOutputBounds, type CapsuleAdapter, type CapsulePolicy, type Sandbox } from "@capsule-sdk/core";
+import { APIError, Sandbox as VercelSandbox, type NetworkPolicy } from "@vercel/sandbox";
+import {
+  CaptureBudget,
+  PolicyViolationError,
+  ProviderValidationError,
+  resolveExecOutputBounds,
+  type CapsuleAdapter,
+  type CapsulePolicy,
+  type Sandbox
+} from "@capsule-sdk/core";
+import { parseVercelNetwork } from "./config.js";
 import type { BridgeDriver } from "./driver.js";
 import { wallClock } from "./observe.js";
 import { vercelProfile } from "./profiles.js";
@@ -15,8 +24,24 @@ export interface VercelDriverOptions {
 }
 
 const capabilities = {
-  sandbox: { create: "native", exec: "native", fileRead: "native", fileWrite: "native", fileList: "native", destroy: "native" }
+  sandbox: { networkPolicy: "native", create: "native", exec: "native", fileRead: "native", fileWrite: "native", fileList: "native", destroy: "native" }
 } as const;
+
+function firewall(policy: CapsulePolicy): "deny-all" | "allow-all" | { allow: string[] } {
+  const network = parseVercelNetwork(policy.network);
+  if (network.mode === "all") return "allow-all";
+  return network.allowedHosts?.length ? { allow: network.allowedHosts } : "deny-all";
+}
+
+function verifyFirewall(policy: CapsulePolicy, observed: NetworkPolicy | undefined): void {
+  const expected = firewall(policy);
+  if (observed === expected) return;
+  if (typeof expected === "object" && typeof observed === "object" && Array.isArray(observed.allow) && !observed.subnets?.allow?.length) {
+    const actual = [...new Set(observed.allow)].sort();
+    if (actual.length === expected.allow.length && actual.every((host, index) => host === expected.allow[index])) return;
+  }
+  throw new PolicyViolationError("Vercel session egress policy is missing or differs from worker policy");
+}
 
 function nameFor(key: string): string {
   return "fabric-" + createHash("sha256").update(key).digest("hex").slice(0, 40);
@@ -65,7 +90,10 @@ export function vercelDriver(options: VercelDriverOptions): BridgeDriver {
         const bounds = resolveExecOutputBounds({ deadlineMs: (spec.timeoutMs ?? 60_000) + 10_000, ...spec.bounds }, policy);
         const budgets = { stdout: new CaptureBudget(bounds.stdout), stderr: new CaptureBudget(bounds.stderr) };
         const output = { stdout: "", stderr: "" };
-        const command = await sandbox.runCommand({
+        // Pin to the observed session: sandbox.runCommand can resume onto a different session.
+        const session = sandbox.currentSession();
+        verifyFirewall(policy, session.networkPolicy);
+        const command = await session.runCommand({
           cmd,
           args,
           detached: true,
@@ -125,6 +153,7 @@ export function vercelDriver(options: VercelDriverOptions): BridgeDriver {
             ...credentials,
             name: nameFor(hooks.operation.key),
             persistent: false,
+            networkPolicy: firewall(context.policy),
             timeout: 300_000,
             resources: { vcpus: 1 },
             ...(spec.image === undefined ? {} : { image: spec.image }),

@@ -117,6 +117,10 @@ The state file is local SQLite. Use a private directory on a filesystem that sup
 
 For a Docker worker pool, import `dockerWorkerPool` from `@capsule-sdk/docker` and configure its private `sandboxStatePath` and trusted `engineId`. Persist each request with its original `requestedAtMs`, `ttlMs` and sandbox specification. Call `pool.reconcile(request)` on controller ticks and after a restart. Before expiry it observes or provisions the worker. After expiry it drains the owned container. The controller must keep ticking for cleanup to run. To drain early, call `pool.release(request.sandbox.idempotencyKey)` using the same owner and engine.
 
+For a trusted Linux worker image with `/bin/cat`, pass `{ sandboxLimits: { cpu: 0.25, memoryMb: 64, pids: 16 } }` to `docker()` or as the second argument to `dockerWorkerPool()`. Docker must support private cgroup v2 namespaces with the standard 100 ms CPU period. Capsule checks Docker configuration and reads the three kernel limits after startup, on recovery and before each sandbox command. A mismatch blocks admission or execution. Keep the same limits on retries and release a recovered worker that fails verification. The check assumes a trusted image and Engine, including the entrypoint that runs before verification. Memory is in MiB and the PID cap counts threads. These options apply to sandboxes only.
+
+With `node:22-alpine` cached locally, run `CAPSULE_DOCKER_LIMITS_SMOKE=1 pnpm exec vitest run packages/docker/src/sandbox-limits.test.ts` to verify the limits, change the PID cap and check that the next command is refused.
+
 Install only the adapters you use. `@capsule-sdk/mock` is for tests and examples; it never calls real provider APIs. The full release gate is tracked in [release operations](docs/release-rollback.md).
 
 ### Verification status
