@@ -10,7 +10,7 @@ function fixture({ onTestFinished }: TestContext, capacity = 1) {
   const image = "local@sha256:" + "b".repeat(64);
   const options = { sandboxStatePath: join(dir, "pool.db"), engineId: "engine", tenant: "one", image, capacity, ttlMs: 60_000 };
   const containers = new Map<string, { owner: string; name: string; running: boolean }>();
-  const fault = { volume: false, blocked: false, loseStart: false, failRemove: false, beforeInfo: async () => {} };
+  const fault = { pids: 16, volume: false, blocked: false, loseStart: false, failRemove: false, beforeInfo: async () => {} };
   const calls: string[] = [];
   let creates = 0;
   const runner = async (args: string[]) => {
@@ -45,8 +45,15 @@ function fixture({ onTestFinished }: TestContext, capacity = 1) {
           .map(([id]) => id)
           .join("\n");
         break;
+      case "exec":
+        stdout = "25000 100000\n67108864\n" + fault.pids;
+        break;
       case "inspect": {
         const id = args.at(-1)!;
+        if (args.some((arg) => arg.includes("NanoCpus"))) {
+          stdout = id + " 250000000 67108864 16 private";
+          break;
+        }
         const c = containers.get(id)!;
         stdout = args.includes("{{.Created}}")
           ? "2026-01-01"
@@ -63,7 +70,7 @@ function fixture({ onTestFinished }: TestContext, capacity = 1) {
     return { stdout, stderr: "", exitCode: 0 };
   };
   const client = (overrides = {}) => dockerWarmPool({ ...options, ...overrides }, { runner, checkAvailable: async () => true });
-  return { client, containers, fault, calls, creates: () => creates, options };
+  return { client, runner, containers, fault, calls, creates: () => creates, options };
 }
 
 test("multiple clients race for idle and cold slots without exceeding capacity or recycling a checkout", async (ctx) => {
@@ -181,4 +188,17 @@ test("rejects images that would leave anonymous volumes on both checkout paths",
   await expect(client().reconcile(1)).rejects.toThrow(/incomplete/);
   expect(creates()).toBe(0);
   await client().reconcile(0);
+});
+
+test("binds required resource controls and rechecks the effective limits at checkout", async (ctx) => {
+  const { client, options, runner, fault, containers } = fixture(ctx);
+  const sandboxLimits = { cpu: 0.25, memoryMb: 64, pids: 16 };
+  const pool = dockerWarmPool(options, { runner, checkAvailable: async () => true, sandboxLimits });
+  await pool.reconcile(1);
+  await expect(client().acquire()).rejects.toThrow(/binding/);
+  sandboxLimits.pids = 17;
+  fault.pids = 17;
+  await expect(pool.acquire()).rejects.toThrow(/cgroup/);
+  await pool.reconcile(0);
+  expect(containers.size).toBe(0);
 });

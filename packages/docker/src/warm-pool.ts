@@ -21,13 +21,15 @@ export interface DockerWarmPoolOptions {
 type Slot = { id?: string; key: string; started: number; state: "starting" | "idle" | "claimed" | "draining" };
 
 /** A fixed ceiling on all slots, including creates in flight and unconfirmed removals. */
-export function dockerWarmPool(options: DockerWarmPoolOptions, host: DockerAdapterOptions = {}) {
+export function dockerWarmPool(options: DockerWarmPoolOptions, adapter: DockerAdapterOptions = {}) {
   const { sandboxStatePath, engineId, tenant, image, capacity, ttlMs } = options;
   if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 1000) throw new Error("Invalid Docker pool capacity.");
   if (!Number.isSafeInteger(ttlMs) || ttlMs < 1 || ttlMs > 86_400_000) throw new Error("Invalid Docker pool lifetime.");
   if (!/^[^\s-]\S*@sha256:[0-9a-f]{64}$/.test(image)) throw new Error("A pinned Docker image digest is required.");
   if (!engineId?.trim() || !tenant?.trim()) throw new Error("A tenant and Docker Engine ID are required.");
-  const config = JSON.stringify([engineId, tenant, image, capacity, ttlMs]);
+  const limits = adapter.sandboxLimits ? { ...adapter.sandboxLimits } : undefined;
+  const host = { ...adapter, sandboxLimits: limits };
+  const config = JSON.stringify([engineId, tenant, image, capacity, ttlMs, ...(limits ? [limits.cpu, limits.memoryMb, limits.pids] : [])]);
   const binding = { sandboxStatePath, engineId, owner: { job: tenant }, policy: { network: { mode: "none" as const } } };
   const workers = dockerWorkerPool(binding, { ...host, pull: "never" });
   const runner = host.runner ?? runDocker;
@@ -143,7 +145,8 @@ export function dockerWarmPool(options: DockerWarmPoolOptions, host: DockerAdapt
       const { slot, warm } = reservation;
       try {
         // Re-observe the exact engine, owner, running state and immutable image before checkout.
-        const { id, expiresAtMs } = await (warm ? checkout(slot) : observe(slot));
+        // Required resource controls use adapter recovery to recheck effective kernel limits.
+        const { id, expiresAtMs } = await (warm && !limits ? checkout(slot) : observe(slot));
         const active = await transaction((db) => db.prepare("SELECT state FROM capsule_warm_slots_v1 WHERE key=?").get(slot.key));
         if (active?.state !== "claimed" || Date.now() >= expiresAtMs) throw new Error("Docker worker expired during checkout.");
         return { id, expiresAtMs, warm, key: slot.key };
