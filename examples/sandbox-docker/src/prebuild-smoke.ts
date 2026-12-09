@@ -5,11 +5,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Capsule, sha256 } from "@capsule-sdk/core";
-import { docker, dockerWorkerPool, prebuildDockerWorker, runDocker } from "@capsule-sdk/docker";
+import { docker, dockerWorkerPool, runDocker } from "@capsule-sdk/docker";
+import { prebuildDockerWorker, type DockerWorkerBuild } from "./prebuild.js";
 
 const base = "node@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694";
 const worker = Buffer.from('#!/usr/bin/env node\nconsole.log("ready")\n');
-const build = { base, platform: process.arch === "arm64" ? "linux/arm64" : "linux/amd64", worker, workerSha256: sha256(worker) };
+const build: DockerWorkerBuild = { base, platform: process.arch === "arm64" ? "linux/arm64" : "linux/amd64", worker, workerSha256: sha256(worker) };
 const started = performance.now();
 const image = await prebuildDockerWorker(build);
 const buildMs = Math.round(performance.now() - started);
@@ -17,14 +18,21 @@ assert.equal(await prebuildDockerWorker(build), image, "repeat build changed the
 const engine = await runDocker(["info", "--format", "{{.ID}}"]);
 assert.equal(engine.exitCode, 0);
 const dir = await mkdtemp(join(tmpdir(), "capsule-image-smoke-"));
-const host = { pull: "never" };
-const policy = { network: { mode: "none" } };
+const host = { pull: "never" } as const;
+const policy = { network: { mode: "none" } } as const;
 const pool = dockerWorkerPool({ engineId: engine.stdout.trim(), sandboxStatePath: join(dir, "state.sqlite"), policy }, host);
 const capsule = new Capsule({ adapter: docker(host), policy });
 const path = "/usr/local/bin/capsule-worker";
-const samples = { upload: [], prebuilt: [] };
+interface Sample {
+  provisionAndAttachMs: number;
+  stageMs: number;
+  runMs: number;
+  totalMs: number;
+}
 
-async function measure(prebuilt) {
+const samples: { upload: Sample[]; prebuilt: Sample[] } = { upload: [], prebuilt: [] };
+
+async function measure(prebuilt: boolean) {
   const name = "capsule-prebuild-" + randomUUID();
   const sandbox = { name, idempotencyKey: name, image: prebuilt ? image : base };
   const request = { sandbox, requestedAtMs: Date.now(), ttlMs: 60_000 };

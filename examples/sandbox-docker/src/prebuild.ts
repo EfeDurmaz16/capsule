@@ -2,8 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sha256 } from "@capsule-sdk/core";
-import { runDocker } from "./docker-cli.js";
-import { parseDockerSandboxConfig } from "./sandbox-config.js";
+import { runDocker, parseDockerSandboxConfig } from "@capsule-sdk/docker";
 
 export interface DockerWorkerBuild {
   /** Trusted base image, including its immutable registry digest. */

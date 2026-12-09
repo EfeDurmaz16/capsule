@@ -2,17 +2,23 @@
 
 Use this when every fresh sandbox needs the same trusted Linux executable. Build once per platform and Engine. Save the returned manifest reference with the worker request. Each job still gets a fresh container and workspace.
 
+Run the [standalone TypeScript tool](../examples/sandbox-docker/src/prebuild-cli.ts) from the repository root. Set `WORKER_SHA256` to the expected lowercase SHA-256 hash from the approved worker release. The tool writes just the local image reference to stdout.
+
+```sh
+pnpm --filter @capsule-sdk/docker... run build
+image=$(pnpm exec tsx examples/sandbox-docker/src/prebuild-cli.ts \
+  node@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 \
+  linux/arm64 ./dist/worker "$WORKER_SHA256") || exit 1
+export WORKER_IMAGE="$image"
+```
+
+Use that reference with the regular Docker SDK on the same Engine. The builder stays outside the installed adapter.
+
 ```ts
-import { readFile } from "node:fs/promises";
-import { dockerWorkerPool, prebuildDockerWorker } from "@capsule-sdk/docker";
+import { dockerWorkerPool } from "@capsule-sdk/docker";
 
-const image = await prebuildDockerWorker({
-  base: "node@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694",
-  platform: "linux/arm64",
-  worker: await readFile("./dist/worker"),
-  workerSha256: approvedReleaseSha256
-});
-
+const image = process.env.WORKER_IMAGE;
+if (!image) throw new Error("Missing worker image");
 const pool = dockerWorkerPool({ engineId, sandboxStatePath }, { pull: "never" });
 const request = {
   sandbox: { name: "worker-42", image, idempotencyKey: "worker-42" },
@@ -39,9 +45,9 @@ From the repository root, run:
 ```sh
 pnpm --filter @capsule-sdk/docker... run build
 docker pull node@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694
-node examples/sandbox-docker/prebuild.mjs
+pnpm exec tsx examples/sandbox-docker/src/prebuild-smoke.ts
 ```
 
-The [example](../examples/sandbox-docker/prebuild.mjs) builds twice and requires an identical manifest. It alternates four pairs of fresh, network-disabled workers on one Engine with the images already present. Both paths run the same tiny Node fixture and check its bytes. The upload path copies it on each start. The prebuilt path reads it from the image. Cleanup verifies container absence. If a run fails, preserve the reported SQLite directory for recovery.
+The [example](../examples/sandbox-docker/src/prebuild-smoke.ts) builds twice and requires an identical manifest. It alternates four pairs of fresh, network-disabled workers on one Engine with the images already present. Both paths run the same tiny Node fixture and check its bytes. The upload path copies it on each start. The prebuilt path reads it from the image. Cleanup verifies container absence. If a run fails, preserve the reported SQLite directory for recovery.
 
 Compare provision and attach, staging, execution and total time separately. The first build is reported independently. The fixture measures local CLI overhead. It does not simulate installing a full agent or downloading a cold image.
