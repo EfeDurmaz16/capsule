@@ -1,4 +1,4 @@
-import type { CapsuleApprovalGrant } from "@capsule-sdk/core";
+import type { CapsuleApprovalGrant, CapsulePolicy } from "@capsule-sdk/core";
 import { Refusal, isPlainObject } from "./validate.js";
 import { ACTIONS, type BridgeAction, type CapabilityProfile } from "./wire.js";
 
@@ -7,6 +7,8 @@ import { ACTIONS, type BridgeAction, type CapabilityProfile } from "./wire.js";
 // fixture provider's own state (sandboxes and script), so a scenario's state is also a valid config.
 
 export interface WorkerPolicy {
+  /** Vercel Sandbox operator policy. Defaults to no outbound access. */
+  network?: NonNullable<CapsulePolicy["network"]>;
   /** Images sandbox.create may use. Absent: any image. */
   images?: string[];
   /** The worker's secrets block. Present with `allowed` omitted denies every secret. */
@@ -50,6 +52,29 @@ function strings(value: unknown, what: string): string[] {
   return value as string[];
 }
 
+/** Validate programmatic policies as well as JSON. Never convert an invalid list to unrestricted access. */
+export function parseVercelNetwork(value: unknown): NonNullable<CapsulePolicy["network"]> {
+  if (value === undefined) return { mode: "none" };
+  if (!isPlainObject(value) || Object.keys(value).some((key) => key !== "mode" && key !== "allowedHosts")) {
+    throw new ConfigError("policy.network requires a mode and optionally allowedHosts");
+  }
+  if (value.mode === "none" || value.mode === "all") {
+    if ("allowedHosts" in value) throw new ConfigError("allowedHosts requires allowlist mode");
+    return { mode: value.mode };
+  }
+  if (value.mode !== "allowlist") throw new ConfigError("unknown policy.network mode");
+  const hosts = strings(value.allowedHosts, "policy.network.allowedHosts");
+  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+  for (const host of hosts) {
+    const parts = host.split(".");
+    if (host.length > 253 || parts.length < 2 || !parts.every((part) => label.test(part)) || !/^[a-z]/i.test(parts.at(-1)!)) {
+      throw new ConfigError("policy.network.allowedHosts requires exact DNS names");
+    }
+  }
+  const allowedHosts = [...new Set(hosts.map((host) => host.toLowerCase()))].sort();
+  return allowedHosts.length ? { mode: "allowlist", allowedHosts } : { mode: "none" };
+}
+
 /** Parses and checks a worker config document for `profile`. Unknown fields are refused. */
 export function parseWorkerConfig(value: unknown, profile: CapabilityProfile): WorkerConfig {
   if (!isPlainObject(value)) throw new ConfigError("config must be a JSON object");
@@ -70,7 +95,11 @@ export function parseWorkerConfig(value: unknown, profile: CapabilityProfile): W
   }
   if (value.policy !== undefined) {
     if (!isPlainObject(value.policy)) throw new ConfigError("policy must be an object");
-    for (const key of Object.keys(value.policy)) if (!["images", "secrets"].includes(key)) throw new ConfigError(`policy has unknown field ${key}`);
+    for (const key of Object.keys(value.policy)) if (!["images", "secrets", "network"].includes(key)) throw new ConfigError(`policy has unknown field ${key}`);
+    if (value.policy.network !== undefined) {
+      if (profile.profile !== "vercel") throw new ConfigError("policy.network requires the vercel profile");
+      config.policy.network = parseVercelNetwork(value.policy.network);
+    }
     if (value.policy.images !== undefined) config.policy.images = strings(value.policy.images, "policy.images");
     if (value.policy.secrets !== undefined) {
       const secrets = value.policy.secrets;

@@ -72,6 +72,19 @@ Start the worker with `--profile vercel --config worker.json`. Set `binding.acco
 
 Use `vercel/sandbox/universal` or a Vercel Container Registry image in `sandbox.create`. The profile creates an ephemeral 1-vCPU VM with a five-minute lifetime. The operation determines its name, and the worker records ownership as tags. Create, exec and approved destroy use the existing v1 actions. This profile reserves tags for Fabric and refuses wire secret names. Keep credentials out of plain environment fields and command stdin.
 
+**Migration for the v1 Vercel profile.** New sandboxes now start with outbound access blocked. Omit `policy.network`, use `{"mode":"none"}`, or supply an empty allowlist to deny all egress. To let a job reach selected services, put exact DNS names in the operator's `worker.json` as shown below.
+
+```json
+{
+  "binding": { "account": "team_example", "project": "prj_example" },
+  "policy": { "network": { "mode": "allowlist", "allowedHosts": ["registry.npmjs.org"] } }
+}
+```
+
+The worker rejects wildcards, URLs, ports, IPs and CIDRs before provisioning. Domain rules use the [Vercel Sandbox firewall](https://vercel.com/docs/sandbox/concepts/firewall) and allow the whole domain, including all paths. Only a trusted operator should restore unrestricted access with `{"policy":{"network":{"mode":"all"}}}`. Requests cannot override this setting.
+
+Create asks Vercel to apply the rule immediately. A ready sandbox means the VM is running. Before each bridge exec, the worker reads the active session policy and sends the command to that session only. Missing or mismatched policy returns `denied/policy_denied` without dispatching a command. Approved destroy remains available. Recreate existing sandboxes that still have the old policy. Reserve provider write access for the worker because a concurrent administrator could change firewall rules after the check. The private handoff and `vercelWorkerPool` have separate lifecycles and do not consume this setting.
+
 Fabric's one-command Codex handoff starts `--profile vercel-handoff`, a
 private stdio session dedicated to one VM. It accepts a local checkpoint,
 opens a capability-token-authenticated executor, and downloads the final
