@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { Sandbox } from "@vercel/sandbox";
 import { getVercelSandbox, isVercelSandboxMissing, type VercelConnection } from "./vercel.js";
@@ -27,6 +27,13 @@ export interface VercelWorkerRequest {
 export type VercelWorkerObservation =
   { status: "observed"; id: string; expiresAtMs: number } | { status: "pending"; id: string; expiresAtMs: number } | { status: "absent" };
 
+type SweepEntry = {
+  id: string;
+  expiresAtMs: number;
+  reason: "draining" | "expired";
+  status: "candidate" | "absent" | "pending" | "failed";
+};
+
 interface Lease {
   name: string;
   claim: string;
@@ -46,6 +53,9 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
   }
 
   const path = resolve(statePath);
+  const scope = createHash("sha256")
+    .update(JSON.stringify([account, project, owner]))
+    .digest("hex");
   const now = options.now ?? Date.now;
   const transport = fetch ?? globalThis.fetch;
   const scopedFetch: typeof globalThis.fetch = (input, init) => {
@@ -102,6 +112,10 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
         expiresAtMs INTEGER NOT NULL, sent INTEGER NOT NULL DEFAULT 0, session TEXT,
         draining INTEGER NOT NULL DEFAULT 0
       )`);
+      // A sandbox name hashes the key with its scope. Old names alone cannot prove membership.
+      db.exec(`CREATE TABLE IF NOT EXISTS capsule_vercel_sweep_v1 (
+        scope TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(scope, name)
+      )`);
       const result = action(db);
       db.exec("COMMIT");
       return result;
@@ -153,6 +167,7 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
     return transaction((db) => {
       const current = row(db, lease.name);
       const session = sandbox?.currentSession().sessionId;
+      if (sandbox && !session) throw new Error("Vercel worker has no verifiable session.");
       if (session && current.session && current.session !== session) {
         throw new Error("Vercel worker session changed under the recorded lease.");
       }
@@ -162,7 +177,10 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
       if (sandbox?.status === "running" && !current.draining && now() < current.expiresAtMs) {
         return { status: "observed", id: current.name, expiresAtMs: current.expiresAtMs };
       }
-      if (!sandbox && (current.session || (current.draining && !current.sent))) return { status: "absent" };
+      if (!sandbox && (current.session || (current.draining && !current.sent))) {
+        if (current.draining) db.prepare("DELETE FROM capsule_vercel_sweep_v1 WHERE scope=? AND name=?").run(scope, lease.name);
+        return { status: "absent" };
+      }
       return { status: "pending", id: current.name, expiresAtMs: current.expiresAtMs };
     });
   }
@@ -185,6 +203,7 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
       const current = row(db, name);
       if (current.config !== config) throw new Error("Vercel worker request changed under the same key.");
       if (current.draining) throw new Error("Vercel worker is draining.");
+      db.prepare("INSERT OR IGNORE INTO capsule_vercel_sweep_v1 (scope, name) VALUES (?, ?)").run(scope, name);
       const admittedAt = now();
       if (!current.sent && !reserveCreate(db, account, current.claim, admittedAt)) {
         return { lease: current, send: false, deferred: true, admittedAt };
@@ -220,12 +239,21 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
   }
 
   async function release(key: string): Promise<VercelWorkerObservation> {
+    return drain(nameFor(key), false);
+  }
+
+  async function drain(name: string, fromSweep: boolean): Promise<VercelWorkerObservation> {
     const lease = await transaction((db) => {
-      const current = row(db, nameFor(key));
+      const current = row(db, name);
+      if (fromSweep) {
+        if (!db.prepare("SELECT 1 FROM capsule_vercel_sweep_v1 WHERE scope=? AND name=?").get(scope, name)) return;
+        if (!current.draining && !(current.expiresAtMs <= now())) throw new Error("Vercel worker is still active.");
+      }
       db.prepare("UPDATE capsule_vercel_worker_v1 SET draining=1 WHERE name=?").run(current.name);
       return current;
     });
-    if (!lease.sent) return { status: "absent" };
+    if (!lease) return { status: "absent" };
+    if (!lease.sent) return noteObservation(lease, undefined);
     const { credentials, signal } = mutation();
     const sandbox = await lookup(lease, credentials);
     if (!sandbox) return noteObservation(lease, sandbox);
@@ -238,10 +266,57 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
     return noteObservation(lease, await lookup(lease));
   }
 
+  /** Scan one page of this owner's expired or draining leases. Only apply:true contacts Vercel. */
+  async function sweep({ apply = false, after = "", limit = 50 }: { apply?: boolean; after?: string; limit?: number } = {}) {
+    if (typeof apply !== "boolean" || typeof after !== "string" || !Number.isSafeInteger(limit) || limit < 1 || limit > 250) {
+      throw new Error("Use a boolean apply flag, a string cursor and a sweep limit from 1 to 250.");
+    }
+    const page: { entries: SweepEntry[]; next?: string } = { entries: [] };
+    if (!existsSync(path)) return page;
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      db.exec("PRAGMA busy_timeout=5000");
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='capsule_vercel_sweep_v1'").get()) return page;
+      const rows = db
+        .prepare(
+          `SELECT s.name, l.expiresAtMs, l.draining
+        FROM capsule_vercel_sweep_v1 s JOIN capsule_vercel_worker_v1 l ON l.name=s.name
+        WHERE s.scope=? AND s.name>? AND (l.draining=1 OR l.expiresAtMs<=?)
+        ORDER BY s.name LIMIT ?`
+        )
+        .all(scope, after, now(), limit + 1);
+      for (const item of rows.slice(0, limit)) {
+        page.entries.push({
+          id: String(item.name),
+          expiresAtMs: Number(item.expiresAtMs),
+          reason: item.draining ? "draining" : "expired",
+          status: "candidate"
+        });
+      }
+      if (rows.length > limit) page.next = page.entries[limit - 1].id;
+    } finally {
+      db.close();
+    }
+    if (apply) {
+      for (const entry of page.entries) {
+        try {
+          const result = await drain(entry.id, true);
+          entry.status = result.status === "absent" ? "absent" : "pending";
+        } catch {
+          // Keep failures discoverable and do not expose raw provider errors or credentials.
+          entry.status = "failed";
+        }
+      }
+    }
+    return page;
+  }
+
   return {
     provision,
     observe,
     release,
+    sweep,
     async reconcile(request: VercelWorkerRequest): Promise<VercelWorkerObservation> {
       const fixed = fixedRequest(request);
       const current = await transaction((db) => findLease(db, fixed.name));

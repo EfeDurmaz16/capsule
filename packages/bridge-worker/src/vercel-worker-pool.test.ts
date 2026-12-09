@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -21,7 +21,8 @@ function fixture() {
   directories.push(directory);
   const calls: string[] = [];
   const requests: unknown[] = [];
-  let sandbox: { name: string; tags: Record<string, string>; timeout: number; persistent: boolean } | undefined;
+  const sandboxes = new Map<string, { name: string; tags: Record<string, string>; timeout: number; persistent: boolean }>();
+  const statePath = join(directory, "pool.sqlite");
   let sessionId = "session-owner";
   let time = initial;
   let loseCreate = false;
@@ -37,6 +38,7 @@ function fixture() {
     expect(url.searchParams.get("teamId")).toBe("team_example");
     expect(request.headers.get("authorization")).toBe("Bearer fixture-token");
     calls.push(request.method);
+    let sandbox = sandboxes.get(url.pathname.split("/").at(-1)!);
     if (request.method === "POST") {
       expect(url.pathname).toBe("/v3/sandboxes");
       const body = await request.json();
@@ -45,7 +47,8 @@ function fixture() {
       expect(body.resources).toEqual({ vcpus: 1 });
       requests.push(body);
       await beforeCreate?.();
-      if (sandbox) return Response.json({ error: { code: "conflict" } }, { status: 409 });
+      if (sandboxes.has(body.name)) return Response.json({ error: { code: "conflict" } }, { status: 409 });
+      sandboxes.set(body.name, body);
       sandbox = body;
       if (loseCreate) throw new Error("create reply lost");
       if (createUnavailable) return new Response(null, { status: 503 });
@@ -60,7 +63,7 @@ function fixture() {
     const metadata = { ...sandbox, createdAt: initial, updatedAt: time, currentSessionId: sessionId, status: "running" };
     if (request.method === "DELETE") {
       expect(url.searchParams.get("deleteOrphanSnapshots")).toBe("true");
-      if (!keepAfterDelete) sandbox = undefined;
+      if (!keepAfterDelete) sandboxes.delete(sandbox.name);
       if (loseDelete) throw new Error("delete reply lost");
       return Response.json({ sandbox: metadata });
     }
@@ -81,17 +84,18 @@ function fixture() {
       routes: []
     });
   };
-  const pool = (owner = "fabric-test", token = "fixture-token") =>
+  const pool = (owner = "fabric-test", token = "fixture-token", account = "team_example", project = "prj_example") =>
     vercelWorkerPool({
-      binding: { account: "team_example", project: "prj_example" },
+      binding: { account, project },
       owner,
       token,
-      statePath: join(directory, "pool.sqlite"),
+      statePath,
       fetch,
       now: () => time
     });
   return {
     calls,
+    statePath,
     requests,
     pool,
     loseCreate() {
@@ -119,7 +123,7 @@ function fixture() {
       sessionId = "session-other";
     },
     replaceOwnership() {
-      if (sandbox) sandbox.tags = {};
+      for (const sandbox of sandboxes.values()) sandbox.tags = {};
     }
   };
 }
@@ -230,5 +234,106 @@ describe("Vercel worker lease with the real SDK transport", () => {
     await f.pool().provision(workerRequest);
     f.keepAfterDelete();
     expect(await f.pool().release("work-1")).toMatchObject({ status: "pending" });
+  });
+});
+
+describe("Vercel worker sweep after a controller restart", () => {
+  it("scans locally by account, project and owner, skips unexpired work and retires verified drains", async () => {
+    const f = fixture();
+    expect(await f.pool().sweep()).toEqual({ entries: [] });
+    const observed = await f.pool().provision(workerRequest);
+    await f.pool().provision({ ...workerRequest, sandbox: { idempotencyKey: "active" }, ttlMs: 120_000 });
+    f.setTime(initial + workerRequest.ttlMs);
+    const before = readFileSync(f.statePath);
+    const calls = f.calls.length;
+    const plan = await f.pool().sweep();
+    expect(plan.entries).toEqual([{ ...observed, status: "candidate", reason: "expired" }]);
+    expect(readFileSync(f.statePath)).toEqual(before);
+    for (const pool of [f.pool("other"), f.pool(undefined, undefined, "other"), f.pool(undefined, undefined, undefined, "other")]) {
+      expect(await pool.sweep({ apply: true })).toEqual({ entries: [] });
+    }
+    expect(f.calls).toHaveLength(calls);
+    expect((await f.pool().sweep({ apply: true })).entries).toEqual([{ ...observed, status: "absent", reason: "expired" }]);
+    expect(f.calls.slice(calls)).toEqual(["GET", "DELETE", "GET"]);
+    expect(await f.pool().sweep({ apply: true })).toEqual({ entries: [] });
+    expect(await f.pool().observe("active")).toMatchObject({ status: "observed" });
+  });
+
+  it("retires an expired create deferred by account backpressure without any provider request", async () => {
+    const f = fixture();
+    f.createUnavailable();
+    await expect(f.pool().provision(workerRequest)).rejects.toThrow("HTTP 503");
+    const deferred = await f.pool().provision({ ...workerRequest, sandbox: { idempotencyKey: "deferred" }, ttlMs: 500 });
+    expect(deferred.status).toBe("pending");
+    f.setTime(initial + 500);
+    expect((await f.pool().sweep({ apply: true })).entries).toEqual([{ ...deferred, status: "absent", reason: "expired" }]);
+    expect(await f.pool().sweep()).toEqual({ entries: [] });
+    expect(f.calls).toEqual(["POST"]);
+  });
+
+  it("retains an ambiguous create across restarts until the owned worker appears", async () => {
+    const f = fixture();
+    f.loseCreate();
+    await expect(f.pool().provision(workerRequest)).rejects.toThrow("create reply lost");
+    f.setVisible(false);
+    f.setTime(initial + workerRequest.ttlMs);
+    expect((await f.pool().sweep({ apply: true })).entries).toMatchObject([{ status: "pending" }]);
+    f.setVisible(true);
+    expect((await f.pool().sweep({ apply: true })).entries).toMatchObject([{ status: "absent", reason: "draining" }]);
+    expect(f.calls).toEqual(["POST", "GET", "GET", "DELETE", "GET"]);
+  });
+
+  it("finds an interrupted manual drain without the original key or a second delete", async () => {
+    const f = fixture();
+    await f.pool().provision(workerRequest);
+    f.loseDelete();
+    await expect(f.pool().release("work-1")).rejects.toThrow("delete reply lost");
+    expect((await f.pool().sweep({ apply: true })).entries).toMatchObject([{ status: "absent", reason: "draining" }]);
+    expect(f.calls.filter((call) => call === "DELETE")).toHaveLength(1);
+    expect(await f.pool().sweep()).toEqual({ entries: [] });
+  });
+
+  it.each(["replaceOwnership", "replaceSession"] as const)("refuses to delete after %s", async (change) => {
+    const f = fixture();
+    await f.pool().provision(workerRequest);
+    f.setTime(initial + workerRequest.ttlMs);
+    f[change]();
+    expect((await f.pool().sweep({ apply: true })).entries).toMatchObject([{ status: "failed" }]);
+    expect(f.calls).not.toContain("DELETE");
+    expect((await f.pool().sweep()).entries).toHaveLength(1);
+  });
+
+  it("keyset pages can make progress past a failed deletion without skipping the next lease", async () => {
+    const f = fixture();
+    for (const idempotencyKey of ["a", "b", "c"]) await f.pool().provision({ ...workerRequest, sandbox: { idempotencyKey } });
+    f.setTime(initial + workerRequest.ttlMs);
+    const plan = await f.pool().sweep();
+    f.loseDelete();
+    const first = await f.pool().sweep({ apply: true, limit: 1 });
+    expect(first.next).toBe(plan.entries[0].id);
+    expect(first.entries[0].status).toBe("failed");
+    const rest = await f.pool().sweep({ apply: true, after: first.next, limit: 2 });
+    expect(rest.next).toBeUndefined();
+    expect(rest.entries.map((entry) => entry.id)).toEqual(plan.entries.slice(1).map((entry) => entry.id));
+    expect((await f.pool().sweep({ apply: true })).entries.map((entry) => entry.status)).toEqual(["absent", "absent", "absent"]);
+    expect(f.calls.filter((call) => call === "DELETE")).toHaveLength(3);
+  });
+
+  it("does not infer authority from legacy names and rejects unsafe option values", async () => {
+    const f = fixture();
+    await f.pool().provision(workerRequest);
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(f.statePath);
+    try {
+      db.exec("DROP TABLE capsule_vercel_sweep_v1");
+    } finally {
+      db.close();
+    }
+    f.setTime(initial + workerRequest.ttlMs);
+    await expect(f.pool().sweep({ apply: "false" as unknown as boolean })).rejects.toThrow("boolean");
+    await expect(f.pool().sweep({ limit: 0 })).rejects.toThrow("limit");
+    expect(await f.pool().sweep({ apply: true })).toEqual({ entries: [] });
+    expect(f.calls).toEqual(["POST", "GET"]);
+    expect(await f.pool().reconcile(workerRequest)).toEqual({ status: "absent" });
   });
 });
