@@ -130,3 +130,18 @@ and execution. The lease tag is separate from the bridge's per-job ownership
 tags. Local tests use the pinned Sandbox SDK with a fault-injecting HTTP
 transport. Cloud acceptance still requires an authorized project, a real
 command and file round trip, and verified cleanup.
+
+#### Vercel create backpressure
+
+Pools sharing the same SQLite file admit up to four simultaneous create RPCs
+per Vercel account, across projects and owners. This local limit does not
+count running workers or coordinate separate state files. Create requests have
+a 30 second deadline bounded by the lease expiry. After a process crash, a
+permit expires 35 seconds after admission. The original create stays claimed.
+
+A create response with HTTP 429 or 503 pauses new admissions for that account
+using `Retry-After` (seconds or HTTP date, default one second). Already admitted
+requests may finish. Reads and cleanup remain available. A deferred lease
+returns `pending` without a POST. Keep ticking the same request with its
+original timestamp. Once a POST has been claimed, ticks only observe it, even
+after a rate limit response. Resolve persistent ambiguity with the provider.
