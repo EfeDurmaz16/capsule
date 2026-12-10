@@ -124,7 +124,7 @@ test("DOC-06: receipt claims match the off-by-default capture in core and the ra
   const readme = read("README.md");
   assert.doesNotMatch(readme, /Every call through it is capability-checked, policy-checked, and recorded as a receipt/);
   assert.doesNotMatch(readme, /Every action produces a normalized record/);
-  assert.match(readme, /`receipts: true`; it is off by default/);
+  assert.match(readme, /`receipts: true`\. It is off by default/);
   assert.match(readme, /`raw\(\)` returns the native provider client[^\n]*Calls through it skip Capsule's checks and receipts by design/);
   const receiptsDoc = read("docs/execution-receipts.md");
   assert.match(receiptsDoc, /Receipt capture is off by default/);
