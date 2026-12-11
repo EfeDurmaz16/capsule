@@ -4,6 +4,7 @@
     { "path": "./packages/core" },
     { "path": "./packages/azure" },
     { "path": "./packages/docker" },
+    { "path": "./packages/pi-durable" },
     { "path": "./packages/cloudflare" },
     { "path": "./packages/cloud-run" },
     { "path": "./packages/daytona" },

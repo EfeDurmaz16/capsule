@@ -7,6 +7,7 @@ const packageAliases = {
   "@capsule-sdk/cloudflare": "./packages/cloudflare/src/index.ts",
   "@capsule-sdk/daytona": "./packages/daytona/src/index.ts",
   "@capsule-sdk/docker": "./packages/docker/src/index.ts",
+  "@capsule-sdk/pi-durable": "./packages/pi-durable/src/index.ts",
   "@capsule-sdk/e2b": "./packages/e2b/src/index.ts",
   "@capsule-sdk/ec2": "./packages/ec2/src/index.ts",
   "@capsule-sdk/ecs": "./packages/ecs/src/index.ts",

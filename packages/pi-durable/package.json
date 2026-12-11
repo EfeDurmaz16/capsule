@@ -1,0 +1,58 @@
+{
+  "name": "@capsule-sdk/pi-durable",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --minify --keep-names && tsc -p tsconfig.json --emitDeclarationOnly",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@capsule-sdk/core": "workspace:*",
+    "@capsule-sdk/docker": "workspace:*",
+    "@earendil-works/pi-env": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
+    "@earendil-works/chord": "1.10.0",
+    "e2b": "2.20.0"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "1.10.0",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.3"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist"
+  ],
+  "description": "Recover Pi Durable workspaces with Capsule sandbox ownership and lifecycle checks.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EfeDurmaz16/capsule.git",
+    "directory": "packages/pi-durable"
+  },
+  "homepage": "https://github.com/EfeDurmaz16/capsule#readme",
+  "bugs": {
+    "url": "https://github.com/EfeDurmaz16/capsule/issues"
+  },
+  "keywords": [
+    "capsule",
+    "pi-durable",
+    "sandbox"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "tsup": {
+    "removeNodeProtocol": false
+  }
+}
