@@ -7,7 +7,7 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { packagedDaemon } from "@earendil-works/pi-env";
 import { Sandbox } from "e2b";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cloudBackend, destroyCloud } from "./cloud.js";
+import { cloudBackend, createE2BTransport, destroyCloud } from "./cloud.js";
 
 vi.mock("e2b", async (load) => ({
   ...(await load<typeof import("e2b")>()),
@@ -257,4 +257,91 @@ it("retains the intent if rollback cannot confirm deletion", async () => {
   await expect(cloudBackend(options())).rejects.toThrow("cleanup unconfirmed");
   expect(kill).toHaveBeenCalledOnce();
   expect(await readFile(options().sandboxStatePath, "utf8")).toMatch(/^[a-f0-9]{64}$/);
+});
+
+async function stdinFixture() {
+  let finish!: () => void;
+  const done = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const send = vi.fn(async (_pid: number, _data: Uint8Array) => {});
+  const close = vi.fn(async () => finish());
+  const box = {
+    files: { write: vi.fn() },
+    commands: {
+      run: async () => ({ pid: 42, wait: () => done }),
+      sendStdin: send,
+      closeStdin: close
+    }
+  } as unknown as Sandbox;
+  const end = vi.fn();
+  const stream = await createE2BTransport(box, "test", { data: vi.fn(), log: vi.fn(), end }, new AbortController().signal);
+  return { stream, send, close, end };
+}
+
+it("coalesces queued Pi frames in order across the 64 KiB boundary", async () => {
+  const { stream, send, end } = await stdinFixture();
+  const parts = [Buffer.alloc(4, 1), Buffer.alloc(65535, 2), Buffer.alloc(65536, 3), Buffer.alloc(3, 4)];
+  for (const part of parts) stream.write(part);
+  stream.write(Buffer.alloc(0));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const sent = send.mock.calls.map(([, data]) => data);
+  expect(sent.map((data) => data.length)).toEqual([65536, 65536, 6]);
+  expect(Buffer.concat(sent).equals(Buffer.concat(parts))).toBe(true);
+  await stream.close();
+  expect(end).not.toHaveBeenCalled();
+});
+
+it("combines new frames behind a single in-flight stdin request", async () => {
+  const { stream, send } = await stdinFixture();
+  let release!: () => void;
+  send.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      })
+  );
+  stream.write(Buffer.from("a"));
+  await Promise.resolve();
+  stream.write(Buffer.from("b"));
+  stream.write(Buffer.from("c"));
+  await Promise.resolve();
+  expect(send).toHaveBeenCalledOnce();
+  release();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  stream.write(Buffer.from("d"));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(send.mock.calls.map(([, bytes]) => Buffer.from(bytes).toString())).toEqual(["a", "bc", "d"]);
+  await stream.close();
+});
+
+it("drops queued writes after an ambiguous failure without retry or private SDK diagnostics", async () => {
+  const { stream, send, end } = await stdinFixture();
+  send.mockRejectedValueOnce(new Error("private upstream detail"));
+  stream.write(Buffer.alloc(65537));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  stream.write(Buffer.from("later"));
+  await stream.close();
+  expect(send).toHaveBeenCalledOnce();
+  expect(end).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^E2B .*Do not replay\.$/));
+});
+
+it("waits for the in-flight chunk on close and discards the remaining bytes", async () => {
+  const { stream, send, close } = await stdinFixture();
+  let release!: () => void;
+  send.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      })
+  );
+  stream.write(Buffer.alloc(65537));
+  await Promise.resolve();
+  const closing = stream.close();
+  await Promise.resolve();
+  expect(close).not.toHaveBeenCalled();
+  release();
+  await closing;
+  expect(send).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
 });

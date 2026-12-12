@@ -61,7 +61,7 @@ finally:
             daemon.wait()
 `;
 
-async function transport(box: Sandbox, token: string, events: TransportEvents, signal: AbortSignal) {
+export async function createE2BTransport(box: Sandbox, token: string, events: TransportEvents, signal: AbortSignal) {
   const bytes = await readFile(packagedDaemon({ platform: "linux", arch: "x64" }));
   const digest = createHash("sha256").update(bytes).digest("hex");
   const path = "/tmp/pi-" + randomBytes(20).toString("hex");
@@ -97,20 +97,42 @@ async function transport(box: Sandbox, token: string, events: TransportEvents, s
     }
   });
   const done = handle.wait().then(fail, fail);
-  let queue = Promise.resolve();
+  // Pi frames share one byte stream. Batch already queued bytes without
+  // delaying the first send or allowing two stdin requests to race.
+  const writes: Uint8Array[] = [];
+  let draining: Promise<void> | undefined;
+  async function drain() {
+    try {
+      while (!closed && writes.length) {
+        const parts: Uint8Array[] = [];
+        let size = 0;
+        while (writes.length && size < 65536) {
+          const head = writes[0];
+          const part = head.subarray(0, 65536 - size);
+          parts.push(part);
+          size += part.length;
+          if (part.length === head.length) writes.shift();
+          else writes[0] = head.subarray(part.length);
+        }
+        const chunk = parts.length === 1 ? parts[0] : Buffer.concat(parts, size);
+        await box.commands.sendStdin(handle.pid, chunk, { requestTimeoutMs: 5000 });
+      }
+    } catch {
+      fail();
+    } finally {
+      writes.length = 0;
+      draining = undefined;
+    }
+  }
   return {
     write(data: Uint8Array) {
-      queue = queue
-        .then(async () => {
-          for (let i = 0; !closed && i < data.length; i += 65536) {
-            await box.commands.sendStdin(handle.pid, data.subarray(i, i + 65536), { requestTimeoutMs: 5000 });
-          }
-        })
-        .catch(fail);
+      if (closed || !data.length) return;
+      writes.push(data);
+      draining ??= Promise.resolve().then(drain);
     },
     async close() {
       closed = true;
-      await queue;
+      await draining;
       await box.commands.closeStdin(handle.pid, { requestTimeoutMs: 5000 }).catch(() => {});
       const timer = setTimeout(() => void handle.disconnect().catch(() => {}), 6000);
       try {
@@ -244,7 +266,7 @@ export async function cloudBackend(options: CloudOptions) {
       if (started) throw new Error(unknown);
       started = true;
       try {
-        return await transport(box, token, events, signal);
+        return await createE2BTransport(box, token, events, signal);
       } catch {
         throw new Error(unknown);
       }
