@@ -1,22 +1,8 @@
 # @capsule-sdk/pi-durable
 
-Keep one isolated tool workspace per Pi conversation. Pi stores the conversation in its own durable database. Capsule records which sandbox owns the files. After a crash, reopen both stores and check any interrupted command before continuing.
+Pi persists conversations. Capsule recovers their isolated tool workspaces. Reopen both stores after a crash.
 
-## Try a real crash
-
-From a Capsule source checkout with Node 22.19+ or 24, pnpm 10.32.1 and a Linux Docker engine, run
-
-```sh
-pnpm install --frozen-lockfile
-pnpm --filter @capsule-sdk/pi-durable... build
-cd packages/pi-durable
-export PI_DOCKER_IMAGE=node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
-docker pull "$PI_DOCKER_IMAGE"
-node dist/bin.js doctor "$PI_DOCKER_IMAGE"
-node examples/crash.mjs "$PI_DOCKER_IMAGE"
-```
-
-The demo uses a scripted model, real Pi 1.10.0 Harness and SQLite, and real Docker. It checks write, edit, read, shell errors and cancellation, kills the Harness during a shell command and verifies the interrupted result, container ID, file hash, effect count and cleanup. Add `1000 8 /tmp/new-run.jsonl capsule` for eight independent lanes. Use `direct` as the last argument for a preattached Pi control. Pick a new output file for each run.
+Use Node 22.19+ or 24 with Linux Docker. See the [real crash demo and benchmark](examples/README.md) for the pinned image, setup and timing protocol.
 
 ## Use in an application
 
@@ -69,5 +55,3 @@ Use the tested Node 22 Bookworm slim image or a trusted equivalent with root sta
 Close the writer, then call `await migrateWorkspace(options, { provider: "e2b", image: templateId }, ["src/main.ts"])`. Reopen with the destination settings. The route changes only after SHA-256 readback. Failed restores leave the source active. If cleanup is pending, call `cleanupWorkspace(options)` without an idle threshold to reconcile retired or staged resources only.
 
 Only listed regular files move. Review contents yourself. Name and content filters cannot detect every secret. Limits are 128 files, 1 MiB per file and 8 MiB total. Keep exported snapshots private and authenticate the expected digest separately. Process memory, metadata and external effects are outside the snapshot. A recovered workspace provides no exactly-once guarantee.
-
-Run `node --test integration/docker.mjs integration/migration.mjs` with the image variable above for conformance, differential, loss, isolation and rollback checks.
