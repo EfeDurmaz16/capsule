@@ -53,7 +53,7 @@ const allowedRuntimeDependencies = {
   "@capsule-sdk/kubernetes": ["@kubernetes/client-node"],
   "@capsule-sdk/lambda": ["@aws-sdk/client-lambda"],
   "@capsule-sdk/modal": ["modal"],
-  "@capsule-sdk/pi-durable": ["@earendil-works/chord", "@earendil-works/pi-durable", "@earendil-works/pi-env", "e2b"]
+  "@capsule-sdk/pi-durable": ["@daytona/sdk", "@earendil-works/chord", "@earendil-works/pi-durable", "@earendil-works/pi-env", "e2b"]
 };
 const allowedLicenseTerms = new Set(["0BSD", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "BlueOak-1.0.0", "ISC", "MIT", "Python-2.0", "Unlicense"]);
 const errors = [];

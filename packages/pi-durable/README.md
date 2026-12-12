@@ -55,3 +55,21 @@ Use the tested Node 22 Bookworm slim image or a trusted equivalent with root sta
 Close the writer, then call `await migrateWorkspace(options, { provider: "e2b", image: templateId }, ["src/main.ts"])`. Reopen with the destination settings. The route changes only after SHA-256 readback. Failed restores leave the source active. If cleanup is pending, call `cleanupWorkspace(options)` without an idle threshold to reconcile retired or staged resources only.
 
 Only listed regular files move. Review contents yourself. Name and content filters cannot detect every secret. Limits are 128 files, 1 MiB per file and 8 MiB total. Keep exported snapshots private and authenticate the expected digest separately. Process memory, metadata and external effects are outside the snapshot. A recovered workspace provides no exactly-once guarantee.
+
+## Daytona (experimental)
+
+Use a clean host directory without dotenv files or SDK tracing. Set `provider: "daytona"` and pass a reviewed Linux amd64 `node:22-bookworm@sha256:...` digest with Python 3, Git, Bash and the node user. Daytona SDK 0.214.0 builds a derived image with a private /workspace. The adapter requires a private EU sandbox with outbound traffic blocked, no volumes, 1 vCPU, 1 GiB RAM, 3 GiB disk, 3 minutes idle stop and 5 minutes maximum lifetime. The provider may cache the image after sandbox deletion. Missing isolation metadata fails closed.
+
+Use the same host credential resolver on open, migration and cleanup. The resolver receives only the selected cloud provider. Its result stays out of route records. With no resolver the CLI and SDK use E2B_API_KEY or DAYTONA_API_KEY from the host environment. Keep keys out of child processes and commands.
+
+```js
+const identity = { stateDir, scope, conversationId, apiKey: (provider) => secrets.get(provider) };
+const workspace = await openWorkspace({ ...identity, provider: "daytona", image });
+try {
+  // Bind workspace.environment to this conversation's Harness.
+} finally {
+  await workspace.destroy();
+}
+```
+
+`capsule-pi doctor daytona IMAGE@sha256:DIGEST` and `capsule-pi doctor e2b TEMPLATE_ID` validate local configuration only. Neither creates a sandbox or checks billing. Treat cloud providers as migration destinations only. For a cloud source, export an authenticated, application-consistent checkpoint to an independent store and confirm source deletion before restoring into a separate writer. Retain the checkpoint on failure. No automatic fallback or replay.

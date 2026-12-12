@@ -4,10 +4,12 @@ import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export interface Target {
-  provider?: "docker" | "e2b";
+  provider?: "docker" | "e2b" | "daytona";
   image: string;
 }
 export interface Identity {
+  /** Host-only resolver. Never stored in a slot or passed to Docker. */
+  apiKey?: (provider: "e2b" | "daytona") => string;
   stateDir: string;
   scope: string;
   conversationId: string;
@@ -26,13 +28,14 @@ interface State {
 }
 
 export function target({ provider = "docker", image }: Target): Required<Target> {
-  if ((provider !== "docker" && provider !== "e2b") || typeof image !== "string" || !image.trim()) throw new Error("Invalid workspace target");
+  if ((provider !== "docker" && provider !== "e2b" && provider !== "daytona") || typeof image !== "string" || !image.trim())
+    throw new Error("Invalid workspace target");
   return { provider, image };
 }
 
 // Hold an OS-backed writer lock separately from committed routing metadata.
 // Process death releases the lock without rolling back completed cutovers.
-export function acquire({ scope, conversationId, stateDir }: Identity) {
+export function acquire({ scope, conversationId, stateDir, apiKey }: Identity) {
   if (![scope, conversationId].every((v) => typeof v === "string" && v.trim()) || !isAbsolute(stateDir))
     throw new Error("Expected scope, conversationId and an absolute stateDir");
   const key = (generation: number) =>
@@ -65,6 +68,7 @@ export function acquire({ scope, conversationId, stateDir }: Identity) {
     const state: State = row ? JSON.parse(String(row.data)) : { next: 0, touched: 0 };
     const save = () => store.prepare("INSERT OR REPLACE INTO route VALUES(1,?)").run(JSON.stringify(state));
     return {
+      apiKey,
       state,
       save,
       release,

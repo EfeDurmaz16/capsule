@@ -1,15 +1,30 @@
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { dockerBackend, destroyDocker, preflightDocker } from "./docker.js";
 import { cloudBackend, destroyCloud, preflightCloud } from "./cloud.js";
+import { daytonaBackend, destroyDaytona, preflightDaytona } from "./daytona.js";
 import { restore, snapshot } from "./snapshot.js";
 import { acquire, ProvisioningRolledBack, target, type Identity, type Slot, type Target, type WorkspaceOptions } from "./state.js";
 
 export { restore, snapshot, type WorkspaceSnapshot } from "./snapshot.js";
 export type { Identity, Target, WorkspaceOptions } from "./state.js";
 
-async function preflight({ provider, image }: Required<Target>) {
+function secret(lease: Lease, provider: "e2b" | "daytona") {
+  try {
+    const value = lease.apiKey ? lease.apiKey(provider) : process.env[provider === "e2b" ? "E2B_API_KEY" : "DAYTONA_API_KEY"];
+    if (typeof value === "string" && value.trim()) return value;
+  } catch {
+    // Keep host credential manager errors private.
+  }
+  throw new Error(provider === "e2b" ? "E2B_API_KEY required" : "DAYTONA_API_KEY required");
+}
+
+async function preflight(lease: Lease, { provider, image }: Required<Target>) {
   if (provider === "docker") await preflightDocker(image);
-  else preflightCloud(image);
+  else if (provider === "e2b") preflightCloud(image, secret(lease, provider));
+  else {
+    preflightDaytona(image);
+    secret(lease, provider);
+  }
 }
 
 interface Backend {
@@ -21,11 +36,13 @@ interface Backend {
 }
 type Lease = ReturnType<typeof acquire>;
 async function connect(lease: Lease, slot: Slot): Promise<Backend> {
-  const backend = slot.provider === "docker" ? dockerBackend : slot.provider === "e2b" ? cloudBackend : undefined;
-  if (!backend) throw new Error("Unknown workspace provider");
+  const params = lease.params(slot);
   let handle: Backend;
   try {
-    handle = await backend(lease.params(slot));
+    if (slot.provider === "docker") handle = await dockerBackend(params);
+    else if (slot.provider === "e2b") handle = await cloudBackend({ ...params, apiKey: secret(lease, slot.provider) });
+    else if (slot.provider === "daytona") handle = await daytonaBackend({ ...params, apiKey: secret(lease, slot.provider) });
+    else throw new Error("Unknown workspace provider");
   } catch (error) {
     if (error instanceof ProvisioningRolledBack && !slot.sandboxId) {
       if (lease.state.pending === slot) delete lease.state.pending;
@@ -67,7 +84,7 @@ export async function openWorkspace(options: WorkspaceOptions): Promise<Workspac
     let slot = current(lease, options);
     if (!slot) {
       const desired = target(options);
-      await preflight(desired);
+      await preflight(lease, desired);
       slot = state.active = { ...desired, generation: state.next++ };
       save();
     }
@@ -121,7 +138,8 @@ async function discard(lease: Lease, which: "pending" | "retired" | "active") {
   if (!slot) return;
   const params = lease.params(slot);
   if (slot.provider === "docker") await destroyDocker(params);
-  else if (slot.provider === "e2b") await destroyCloud(params);
+  else if (slot.provider === "e2b") await destroyCloud({ ...params, apiKey: secret(lease, slot.provider) });
+  else if (slot.provider === "daytona") await destroyDaytona({ ...params, apiKey: secret(lease, slot.provider) });
   else throw new Error("Unknown cleanup provider");
   delete lease.state[which];
   lease.save();
@@ -165,7 +183,7 @@ export async function migrateWorkspace(options: WorkspaceOptions, destination: T
     const active = current(lease, options);
     if (!active?.sandboxId || active.provider !== "docker") throw new Error("Migration requires an existing, quiesceable Docker workspace");
     if (state.pending || state.retired) throw new Error("Run cleanupWorkspace before another migration");
-    await preflight(desired);
+    await preflight(lease, desired);
     from = await connect(lease, active);
     if (!from.quiesce) throw new Error("Cannot exclude old writers");
     await from.quiesce();

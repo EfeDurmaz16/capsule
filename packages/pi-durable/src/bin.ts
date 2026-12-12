@@ -2,7 +2,12 @@
 import { cleanupWorkspace, workspaceStatus } from "./index.js";
 import { preflightDocker } from "./docker.js";
 
+import { preflightCloud } from "./cloud.js";
+import { preflightDaytona } from "./daytona.js";
+
 const help = `capsule-pi doctor IMAGE@sha256:DIGEST
+capsule-pi doctor e2b TEMPLATE_ID
+capsule-pi doctor daytona IMAGE@sha256:DIGEST
 capsule-pi status STATE_DIR SCOPE CONVERSATION
 capsule-pi cleanup STATE_DIR SCOPE CONVERSATION MIN_IDLE_MS
 
@@ -15,6 +20,14 @@ async function run([command, stateDir, scope, conversationId, idle, ...extra]: s
   if (command === "doctor" && stateDir && scope === undefined) {
     const { hash } = await preflightDocker(stateDir);
     return console.log(JSON.stringify({ localImage: true, daemonSha256: hash }));
+  }
+  if (command === "doctor" && scope && conversationId === undefined) {
+    if (stateDir === "e2b") preflightCloud(scope);
+    else if (stateDir === "daytona") {
+      preflightDaytona(scope);
+      if (!process.env.DAYTONA_API_KEY?.trim()) throw new Error(help);
+    } else throw new Error(help);
+    return console.log(JSON.stringify({ provider: stateDir, localConfiguration: true, liveCheck: false }));
   }
   if (!stateDir || !scope || !conversationId || extra.length) throw new Error(help);
   const identity = { stateDir, scope, conversationId };

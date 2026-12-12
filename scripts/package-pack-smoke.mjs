@@ -92,7 +92,7 @@ const packedSizeBudgetBytes = {
   "@capsule-sdk/mock": 10 * kib,
   "@capsule-sdk/modal": 7 * kib,
   "@capsule-sdk/neon": 9 * kib,
-  "@capsule-sdk/pi-durable": 13 * kib,
+  "@capsule-sdk/pi-durable": 20 * kib,
   "@capsule-sdk/vercel": 13 * kib,
   "@capsule-sdk/ai": 7 * kib,
   "@capsule-sdk/bridge-worker": 48 * kib,

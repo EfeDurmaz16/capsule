@@ -604,6 +604,9 @@ importers:
 
   packages/pi-durable:
     dependencies:
+      '@daytona/sdk':
+        specifier: 0.214.0
+        version: 0.214.0
       '@capsule-sdk/core':
         specifier: workspace:*
         version: link:../core

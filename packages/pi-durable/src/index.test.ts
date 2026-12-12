@@ -19,7 +19,7 @@ const roots: string[] = [];
 function setup() {
   const stateDir = mkdtempSync(join(tmpdir(), "pi-lease-"));
   roots.push(stateDir);
-  return { scope: "team", conversationId: "1", stateDir, image: "docker-test" };
+  return { apiKey: () => "fixture-only", scope: "team", conversationId: "1", stateDir, image: "docker-test" };
 }
 const cloud = { provider: "e2b" as const, image: "template" };
 afterEach(() => {
@@ -100,4 +100,33 @@ it("retires a failed setup only after confirmed teardown", async () => {
   expect(keys[1]).not.toBe(keys[0]);
   expect(keys[2]).toBe(keys[1]);
   await recovered.destroy();
+});
+
+it("resolves only the requested provider and never persists credentials", async () => {
+  const apiKey = vi.fn((provider: string) => "test-secret-" + provider);
+  const options = { ...setup(), apiKey };
+  const w = await openWorkspace(options);
+  await w.close();
+  expect(apiKey).not.toHaveBeenCalled();
+  await migrateWorkspace(options, cloud, ["file"]);
+  expect(apiKey.mock.calls.every(([p]) => p === "e2b")).toBe(true);
+  expect(cloudBackend).toHaveBeenCalledWith(expect.objectContaining({ apiKey: "test-secret-e2b" }));
+  const lease = acquire(options);
+  try {
+    expect(JSON.stringify(lease.state)).not.toContain("test-secret");
+  } finally {
+    lease.release();
+  }
+  await expect(
+    cleanupWorkspace(
+      {
+        ...options,
+        apiKey() {
+          throw new Error("private");
+        }
+      },
+      0
+    )
+  ).rejects.toThrow(/^E2B_API_KEY required$/);
+  await cleanupWorkspace(options, 0);
 });

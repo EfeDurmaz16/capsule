@@ -17,6 +17,7 @@
   "dependencies": {
     "@capsule-sdk/core": "workspace:*",
     "@capsule-sdk/docker": "workspace:*",
+    "@daytona/sdk": "0.214.0",
     "@earendil-works/pi-env": "1.10.0",
     "@earendil-works/pi-durable": "1.10.0",
     "@earendil-works/chord": "1.10.0",
