@@ -153,6 +153,13 @@ jobs:
       - name: Engine-compatible pack smoke and installed CLI Docker run
         run: pnpm release:pack-smoke:compatible --docker-image "$SMOKE_IMAGE"
 
+      - name: Recover Pi Durable from a clean npm consumer
+        env:
+          PI_DOCKER_IMAGE: node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+        run: |
+          docker pull "$PI_DOCKER_IMAGE"
+          bash scripts/packed-pi-consumer.sh
+
   # Deterministic benchmark bounds (resource counts, byte and concurrency caps, behavior), not
   # timings. Wall time and RSS are printed in the job log but never gate the build.
   benchmark-bounds:

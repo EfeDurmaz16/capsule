@@ -24,12 +24,18 @@ test("engine-aware package pack smoke excludes Node 24-only packages on Node 22"
   assert.ok(!packages.includes("@capsule-sdk/store-sqlite"));
 });
 
+test("Pi Durable pack smoke respects the Pi Node 22.19 floor", () => {
+  assert.ok(!listedPackages("22.18.0").includes("@capsule-sdk/pi-durable"));
+  assert.ok(listedPackages("22.19.0").includes("@capsule-sdk/pi-durable"));
+});
+
 test("engine-aware package pack smoke includes every public package on Node 24", () => {
   const packages = listedPackages("24.0.0");
 
   assert.ok(packages.includes("@capsule-sdk/store-sqlite"));
   assert.ok(packages.includes("@capsule-sdk/gce"));
-  assert.equal(packages.length, 24);
+  assert.ok(packages.includes("@capsule-sdk/pi-durable"));
+  assert.equal(packages.length, 25);
 });
 
 test("CI-06: packed contents allow package metadata and dist output only", async () => {
