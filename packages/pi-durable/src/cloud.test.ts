@@ -1,0 +1,195 @@
+import { randomBytes } from "node:crypto";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { packagedDaemon } from "@earendil-works/pi-env";
+import { Sandbox } from "e2b";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { cloudBackend, destroyCloud } from "./cloud.js";
+
+vi.mock("e2b", () => ({
+  Sandbox: { create: vi.fn(), kill: vi.fn(), connect: vi.fn(), list: vi.fn(), getInfo: vi.fn() }
+}));
+
+let dir: string;
+const key = "a".repeat(64);
+const image = "template12345678";
+const sandboxId = "sandbox123";
+const owner = "b".repeat(64);
+function options() {
+  return { key, image, sandboxStatePath: join(dir, "intent") };
+}
+function info() {
+  return {
+    sandboxId,
+    metadata: { capsuleOwner: owner, capsuleKey: key },
+    templateId: image,
+    state: "running",
+    cpuCount: 2,
+    memoryMB: 2048,
+    network: { allowPublicTraffic: false },
+    allowInternetAccess: false
+  };
+}
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "pi-cloud-"));
+  vi.stubEnv("E2B_API_KEY", "unit-test");
+  for (const name of ["E2B_DEBUG", "E2B_DOMAIN", "E2B_API_URL", "E2B_SANDBOX_URL"]) vi.stubEnv(name, undefined);
+});
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.resetAllMocks();
+  await rm(dir, { recursive: true, force: true });
+});
+
+it("rejects aliases, missing credentials and local overrides before provisioning", async () => {
+  await expect(cloudBackend({ ...options(), image: "base" })).rejects.toThrow("template ID");
+  vi.stubEnv("E2B_DEBUG", "true");
+  await expect(cloudBackend(options())).rejects.toThrow("overrides");
+  vi.stubEnv("E2B_API_KEY", "");
+  await expect(cloudBackend(options())).rejects.toThrow("E2B_API_KEY");
+  expect(Sandbox.create).not.toHaveBeenCalled();
+});
+
+it("persists intent before create, refuses duplicate recovery and redacts SDK errors", async () => {
+  vi.mocked(Sandbox.create).mockRejectedValue(new Error("private upstream detail"));
+  await expect(cloudBackend(options())).rejects.toThrow(/^E2B .*Do not replay\.$/);
+  const capsuleOwner = await readFile(options().sandboxStatePath, "utf8");
+  expect(Sandbox.create).toHaveBeenCalledWith(
+    image,
+    expect.objectContaining({
+      secure: true,
+      allowInternetAccess: false,
+      timeoutMs: 300000,
+      metadata: { capsuleOwner, capsuleKey: key },
+      network: { allowPublicTraffic: false },
+      lifecycle: { onTimeout: "kill" }
+    })
+  );
+  vi.mocked(Sandbox.list).mockReturnValue({ nextItems: async () => [info(), info()] } as unknown as ReturnType<typeof Sandbox.list>);
+  await expect(cloudBackend(options())).rejects.toThrow("Outcome unknown");
+  expect(Sandbox.create).toHaveBeenCalledOnce();
+  expect(Sandbox.connect).not.toHaveBeenCalled();
+});
+
+it.each([
+  { templateId: "other" },
+  { sandboxId: "other" },
+  { metadata: {} },
+  { cpuCount: 3 },
+  { memoryMB: 4096 },
+  { network: {} },
+  { allowInternetAccess: true },
+  { state: "paused" },
+  { volumeMounts: [{}] }
+])("rejects changed ownership or resource policy before connecting (%j)", async (override) => {
+  await writeFile(options().sandboxStatePath, owner);
+  vi.mocked(Sandbox.getInfo).mockResolvedValue({ ...info(), ...override } as unknown as Awaited<ReturnType<typeof Sandbox.getInfo>>);
+  await expect(cloudBackend({ ...options(), existingId: sandboxId })).rejects.toThrow("ownership");
+  expect(Sandbox.create).not.toHaveBeenCalled();
+  expect(Sandbox.connect).not.toHaveBeenCalled();
+});
+
+it("kills newly provisioned sandboxes outside policy", async () => {
+  const kill = vi.fn(async () => {});
+  vi.mocked(Sandbox.create).mockResolvedValue({ sandboxId, kill, getInfo: async () => ({ ...info(), cpuCount: 8 }) } as unknown as Sandbox);
+  await expect(cloudBackend(options())).rejects.toThrow("Outcome unknown");
+  expect(kill).toHaveBeenCalledOnce();
+});
+
+// Real Linux x64 daemon and relay, local Docker in place of the provider's API.
+it.runIf(process.env.PI_E2B_LOOPBACK === "1")(
+  "preserves binary frames over fragmented UTF-8 SDK callbacks",
+  async () => {
+    const daemon = packagedDaemon({ platform: "linux", arch: "x64" });
+    let upload = "";
+    let proc: ReturnType<typeof spawn>;
+    const kill = vi.fn(async () => {});
+    const setTimeout = vi.fn(async () => {});
+    vi.mocked(Sandbox.create).mockResolvedValue({
+      sandboxId,
+      kill,
+      setTimeout,
+      getInfo: async () => ({ ...info(), metadata: { capsuleKey: key, capsuleOwner: await readFile(options().sandboxStatePath, "utf8") } }),
+      files: {
+        write: async (path: string, blob: Blob) => {
+          expect(Buffer.from(await blob.arrayBuffer()).equals(await readFile(daemon))).toBe(true);
+          upload = path;
+        }
+      },
+      commands: {
+        run: async (cmd: string, opts: { onStdout: (chunk: string) => void }) => {
+          proc = spawn(
+            "docker",
+            [
+              "run",
+              "--rm",
+              "--platform",
+              "linux/amd64",
+              "--network",
+              "none",
+              "--read-only",
+              "--user",
+              "1000:1000",
+              "--tmpfs",
+              "/tmp:mode=1777",
+              "--tmpfs",
+              "/workspace:mode=1777",
+              "-w",
+              "/workspace",
+              "-i",
+              "-v",
+              daemon + ":/daemon:ro",
+              "python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016",
+              "sh",
+              "-ec",
+              "cp /daemon " + upload + "; " + cmd
+            ],
+            { stdio: ["pipe", "pipe", "inherit"] }
+          );
+          proc.stdout!.on("data", (chunk: Buffer) => {
+            opts.onStdout(chunk.subarray(0, 3).toString());
+            opts.onStdout(chunk.subarray(3).toString());
+          });
+          const done = new Promise((resolve) => proc.once("close", resolve));
+          return { pid: 1, wait: () => done, disconnect: async () => proc.kill() };
+        },
+        sendStdin: async (_: number, data: Uint8Array) => proc.stdin!.write(data),
+        closeStdin: async () => proc.stdin!.end()
+      }
+    } as unknown as Sandbox);
+    const handle = await cloudBackend(options());
+    try {
+      const data = randomBytes(200000);
+      expect(await handle.env.writeFile("binary", data, ctx)).toEqual({ ok: true, value: undefined });
+      const read = await handle.env.readBinaryFile("binary", ctx);
+      expect(read.ok && data.equals(read.value)).toBe(true);
+      expect(await handle.env.exec("test -s binary", undefined, ctx)).toMatchObject({ ok: true, value: { exitCode: 0 } });
+    } finally {
+      await handle.close();
+      await handle.destroy();
+      await handle.close();
+    }
+    expect(kill).toHaveBeenCalledOnce();
+    expect(setTimeout).toHaveBeenCalledExactlyOnceWith(120000);
+  },
+  30000
+);
+
+it("observes an unresolved create for cleanup and never provisions a replacement", async () => {
+  await expect(destroyCloud(options())).rejects.toThrow("unconfirmed");
+  expect(Sandbox.list).not.toHaveBeenCalled();
+  await writeFile(options().sandboxStatePath, owner);
+  vi.mocked(Sandbox.list).mockReturnValue({ nextItems: async () => [info()] } as unknown as ReturnType<typeof Sandbox.list>);
+  vi.mocked(Sandbox.getInfo).mockResolvedValue({ ...info(), metadata: {} } as unknown as Awaited<ReturnType<typeof Sandbox.getInfo>>);
+  await expect(destroyCloud(options())).rejects.toThrow("unconfirmed");
+  expect(Sandbox.kill).not.toHaveBeenCalled();
+  vi.mocked(Sandbox.getInfo).mockResolvedValue(info() as unknown as Awaited<ReturnType<typeof Sandbox.getInfo>>);
+  vi.mocked(Sandbox.kill).mockResolvedValue(true);
+  await destroyCloud(options());
+  expect(Sandbox.kill).toHaveBeenCalledExactlyOnceWith(sandboxId);
+  expect(Sandbox.connect).not.toHaveBeenCalled();
+  expect(Sandbox.create).not.toHaveBeenCalled();
+});
