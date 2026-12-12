@@ -107,9 +107,79 @@ test("bounds aggregate data and rejects sparse manifests before writes", async (
   const dst = await workspace();
   const paths = Array.from({ length: 9 }, (_, i) => "chunk" + i);
   for (const path of paths) await writeFile(join(src.cwd, path), Buffer.alloc(1024 * 1024));
-  await expect(snapshot(src, paths)).rejects.toThrow("Unsafe");
+  // Two one-byte files compete for the final byte of the aggregate budget.
+  const open = src.openBinaryReader.bind(src);
+  let reads = 0;
+  const spy = vi.spyOn(src, "openBinaryReader").mockImplementation(async (...args) => {
+    const result = await open(...args);
+    if (result.ok) {
+      const read = result.value.read.bind(result.value);
+      vi.spyOn(result.value, "read").mockImplementation((...params) => {
+        reads++;
+        return read(...params);
+      });
+    }
+    return result;
+  });
+  await writeFile(join(src.cwd, "chunk0"), Buffer.alloc(1024 * 1024 - 1));
+  await writeFile(join(src.cwd, "chunk8"), "x");
+  await writeFile(join(src.cwd, "chunk9"), "x");
+  await expect(snapshot(src, [...paths, "chunk9"])).rejects.toThrow("Unsafe");
+  expect(reads).toBe(9);
+  spy.mockRestore();
   const data = await snapshot(src, ["chunk0"]);
   await expect(restore(dst, { ...data, files: new Array(2) })).rejects.toThrow("Unsafe");
   await expect(restore(dst, { ...data, files: paths.map((path) => ({ ...data.files[0], path })) })).rejects.toThrow("Unsafe");
   expect(await readdir(dst.cwd)).toEqual([]);
+});
+
+test("bounds parallel readers and preserves sorted entries across shared directories", async () => {
+  const src = await workspace();
+  const dst = await workspace();
+  await mkdir(join(src.cwd, "src"));
+  const paths = Array.from({ length: 9 }, (_, i) => "src/f" + i);
+  await Promise.all(paths.map((path) => writeFile(join(src.cwd, path), path)));
+  const open = src.openBinaryReader.bind(src);
+  let active = 0;
+  let peak = 0;
+  vi.spyOn(src, "openBinaryReader").mockImplementation(async (...args) => {
+    expect(args[1]?.noFollow).toBe(true);
+    peak = Math.max(peak, ++active);
+    const result = await open(...args);
+    if (result.ok) {
+      const close = result.value.close.bind(result.value);
+      vi.spyOn(result.value, "close").mockImplementation(async (ctx) => {
+        await close(ctx);
+        active--;
+      });
+    }
+    return result;
+  });
+  const data = await snapshot(src, [...paths].reverse());
+  expect(peak).toBe(4);
+  expect(active).toBe(0);
+  expect(data.files.map((f) => f.path)).toEqual(paths);
+  await restore(dst, data);
+  expect(await snapshot(dst, paths)).toEqual(data);
+});
+
+test("drains in-flight writes on failure without scheduling another batch or readback", async () => {
+  const src = await workspace();
+  const dst = await workspace();
+  const paths = ["a", "b", "c", "d", "e"];
+  await Promise.all(paths.map((path) => writeFile(join(src.cwd, path), path)));
+  const data = await snapshot(src, paths);
+  const write = dst.writeFile.bind(dst);
+  const readback = vi.spyOn(dst, "openBinaryReader");
+  const finished: string[] = [];
+  const writes = vi.spyOn(dst, "writeFile").mockImplementation(async (path, bytes, ctx) => {
+    if (path === "a") throw new Error("fixture failure");
+    const result = await write(path, bytes, ctx);
+    finished.push(path);
+    return result;
+  });
+  await expect(restore(dst, data)).rejects.toThrow("fixture failure");
+  expect(writes).toHaveBeenCalledTimes(4);
+  expect(finished.sort()).toEqual(["b", "c", "d"]);
+  expect(readback).not.toHaveBeenCalled();
 });

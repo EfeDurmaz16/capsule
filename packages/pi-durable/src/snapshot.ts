@@ -66,14 +66,32 @@ function checkContents(bytes: Buffer, remaining: number) {
   check(!sensitiveContent.test(bytes.toString("latin1")));
 }
 
-async function read(env: ExecutionEnv, path: string, remaining: number) {
+// Keep remote file handles bounded. Drain the entire batch before cleanup or
+// rollback can run, and report failures in manifest order.
+async function inBatches<T, U>(items: readonly T[], task: (item: T) => Promise<U>): Promise<U[]> {
+  const width = 4;
+  const results: U[] = [];
+  for (let i = 0; i < items.length; i += width) {
+    const batch = await Promise.allSettled(items.slice(i, i + width).map(task));
+    for (const result of batch) {
+      if (result.status === "rejected") throw result.reason;
+      results.push(result.value);
+    }
+  }
+  return results;
+}
+
+async function read(env: ExecutionEnv, path: string, budget: { remaining: number }) {
   for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) {
     check(value(await env.fileInfo(path.slice(0, i), ctx)).kind === "directory");
   }
   const reader = value(await env.openBinaryReader(path, { noFollow: true }, ctx));
   try {
     const { kind, size, mtimeMs } = value(await reader.info(ctx));
+    // Reserve before the next await so concurrent readers cannot spend the same bytes.
+    const remaining = budget.remaining;
     check(kind === "file" && Number.isSafeInteger(size) && size >= 0 && size <= Math.min(maxFile, remaining));
+    budget.remaining -= size;
     const bytes = Buffer.from(value(await reader.read(0, size + 1, ctx)));
     const after = value(await reader.info(ctx));
     check(bytes.length === size && after.size === size && after.mtimeMs === mtimeMs);
@@ -94,13 +112,11 @@ export async function snapshot(env: ExecutionEnv, paths: readonly string[]): Pro
   checkPaths(selected);
   selected.sort();
   check(value(await env.fileInfo(".", ctx)).kind === "directory");
-  const files: Entry[] = [];
-  let remaining = maxTotal;
-  for (const path of selected) {
-    const bytes = await read(env, path, remaining);
-    remaining -= bytes.length;
-    files.push({ path, sha256: hash(bytes), base64: bytes.toString("base64") });
-  }
+  const budget = { remaining: maxTotal };
+  const files = await inBatches(selected, async (path) => {
+    const bytes = await read(env, path, budget);
+    return { path, sha256: hash(bytes), base64: bytes.toString("base64") };
+  });
   return { version: 1, sha256: digest(files), files };
 }
 
@@ -132,12 +148,14 @@ export async function restore(env: ExecutionEnv, data: WorkspaceSnapshot): Promi
   } finally {
     await dir.close(ctx);
   }
-  for (const { path, bytes } of decoded) {
+  await inBatches(decoded, async ({ path }) => {
     const existing = await env.fileInfo(path, ctx);
     check(!existing.ok && existing.error.code === "not_found");
+  });
+  await inBatches(decoded, async ({ path, bytes }) => {
     value(await env.writeFile(path, bytes, ctx));
-  }
-  for (const { path, sha256 } of decoded) {
-    check(hash(await read(env, path, maxFile)) === sha256);
-  }
+  });
+  await inBatches(decoded, async ({ path, bytes, sha256 }) => {
+    check(hash(await read(env, path, { remaining: bytes.length })) === sha256);
+  });
 }
