@@ -222,6 +222,8 @@ function checkedLimits(input: SandboxLimits): SandboxLimits {
   return { cpu, memoryMb, pids };
 }
 
+const limitsInspectFormat = "{{.Id}} {{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}} {{.HostConfig.CgroupnsMode}}";
+
 // Pin a name to the inspected container before executing. A trusted image reads the kernel's
 // effective limits too: a daemon can accept flags while the host lacks a controller.
 async function verifyLimits(
@@ -233,21 +235,22 @@ async function verifyLimits(
 ): Promise<string> {
   if (id.startsWith("-")) throw new AdapterExecutionError("Invalid Docker sandbox identifier.");
   const options = () => ({ timeoutMs: Math.min(5000, remaining() ?? 5000), signal });
-  const format = "{{.Id}} {{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}} {{.HostConfig.CgroupnsMode}}";
-  const inspect = await runner(["inspect", "--type", "container", "--format", format, id], options());
-  const [actualId] = inspect.stdout.trim().split(" ");
+  const inspect = await runner(["inspect", "--type", "container", "--format", limitsInspectFormat, id], options());
+  const host = inspect.stdout.trim();
+  const [actualId] = host.split(" ");
+  if (inspect.exitCode !== 0 || inspect.timedOut || !actualId || !containerId.test(actualId)) {
+    throw new AdapterExecutionError("Docker did not confirm the required sandbox limits.");
+  }
+  return confirmLimits(runner, actualId, limits, host, options());
+}
+
+async function confirmLimits(runner: DockerRunner, actualId: string, limits: SandboxLimits, host: string, options: RunDockerOptions): Promise<string> {
   const bytes = limits.memoryMb * 1048576;
-  if (
-    inspect.exitCode !== 0 ||
-    inspect.timedOut ||
-    !actualId ||
-    !containerId.test(actualId) ||
-    inspect.stdout.trim() !== `${actualId} ${Math.round(limits.cpu * 1e9)} ${bytes} ${limits.pids} private`
-  ) {
+  if (host !== `${actualId} ${Math.round(limits.cpu * 1e9)} ${bytes} ${limits.pids} private`) {
     throw new AdapterExecutionError("Docker did not confirm the required sandbox limits.");
   }
   const files = ["cpu.max", "memory.max", "pids.max"].map((name) => "/sys/fs/cgroup/" + name);
-  const probe = await runner(["exec", actualId, "/bin/cat", ...files], { ...options(), outputBounds: dockerOutputBounds({ maxBytes: 256 }, {}) });
+  const probe = await runner(["exec", actualId, "/bin/cat", ...files], { ...options, outputBounds: dockerOutputBounds({ maxBytes: 256 }, {}) });
   const expectedQuota = Math.round(limits.cpu * 100000);
   if (
     probe.exitCode !== 0 ||
@@ -886,12 +889,17 @@ export function docker(options: DockerAdapterOptions = {}): CapsuleAdapter {
           const [id] = ids;
           if (ids.length !== 1 || !id || !containerId.test(id)) return null;
 
-          const inspected = await runner(["inspect", "--type", "container", "--format", sandboxInspectFormat, id], { timeoutMs: 20_000 });
+          // JSON escapes embedded newlines. Read both records from the same container snapshot.
+          const format = limits ? `${sandboxInspectFormat}\n${limitsInspectFormat}` : sandboxInspectFormat;
+          const inspected = await runner(["inspect", "--type", "container", "--format", format, id], { timeoutMs: limits ? 5_000 : 20_000 });
           if (inspected.exitCode !== 0) {
             if (isNoSuchContainer(inspected.stderr) || inspected.stderr.toLowerCase().includes("no such object")) return null;
             throw dockerCliError(`docker inspect failed while resolving sandbox ownership: ${inspected.stderr}`, inspected);
           }
-          const observed: unknown = JSON.parse(inspected.stdout);
+          if (inspected.timedOut || inspected.truncation?.stdout.truncated) return null;
+          const records = limits ? inspected.stdout.trim().split("\n") : [inspected.stdout];
+          if (limits && records.length !== 2) return null;
+          const observed: unknown = JSON.parse(records[0]);
           if (!Array.isArray(observed)) return null;
           const [actualId, name, image, state, createdAt, actualOwner] = observed;
           if (
@@ -904,7 +912,7 @@ export function docker(options: DockerAdapterOptions = {}): CapsuleAdapter {
           ) {
             return null;
           }
-          if (limits) await verifyLimits(runner, id, limits);
+          if (limits) await confirmLimits(runner, id, limits, records[1], { timeoutMs: 5_000 });
           const handle: SandboxHandle = {
             id,
             provider,

@@ -54,6 +54,65 @@ test.each([{ cpu: 0.0001 }, { cpu: Infinity }, { memoryMb: 0 }, { pids: -1 }, { 
   expect(() => docker({ sandboxLimits: { ...limits, ...invalid } })).toThrow(/sandboxLimits/);
 });
 
+test("durable recovery verifies owner and host limits in one inspect before probing the kernel", async ({ onTestFinished }) => {
+  const dir = mkdtempSync(join(tmpdir(), "capsule-inspect-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const spec = { name: "worker", image: "worker@sha256:" + "b".repeat(64), idempotencyKey: "stable" };
+  const calls: string[] = [];
+  let owner = "";
+  let host = inspected;
+  let group = kernel;
+  const runner = async (args: string[]) => {
+    calls.push(args[0]);
+    let stdout = "";
+    switch (args[0]) {
+      case "info":
+        stdout = "engine";
+        break;
+      case "create":
+        owner = args.find((arg) => arg.startsWith("capsule_sandbox_owner="))!.split("=")[1];
+        stdout = id;
+        break;
+      case "start":
+        return { exitCode: 1, timedOut: true, stdout, stderr: "lost response" };
+      case "ps":
+        stdout = id;
+        break;
+      case "inspect":
+        expect(args.at(-1)).toBe(id);
+        expect(args.at(-2)).toMatch(/capsule_sandbox_owner.*\n.*NanoCpus.*Memory.*PidsLimit.*CgroupnsMode/);
+        stdout = JSON.stringify([id, "/worker", spec.image, "running", "2026-01-01", owner]) + "\n" + host + "\n";
+        break;
+      case "exec":
+        expect(args.slice(1, 3)).toEqual([id, "/bin/cat"]);
+        stdout = group;
+        break;
+      default:
+        throw new Error("Unexpected Docker command");
+    }
+    return { exitCode: 0, stdout, stderr: "" };
+  };
+  const adapter = docker({ runner, checkAvailable: async () => true, sandboxLimits: limits });
+  const client = new Capsule({ adapter, sandboxStatePath: join(dir, "state.sqlite") });
+  const open = () => client.sandbox.create(spec);
+  await expect(open()).rejects.toThrow(/timed out/);
+  calls.length = 0;
+  expect((await open()).handle.id).toBe(id);
+  expect(calls).toEqual(["info", "ps", "inspect", "exec", "info"]);
+  for (host of ["", inspected.replace(id, "c".repeat(64)), inspected.replace("16 private", "17 private"), inspected + "\nextra"]) {
+    calls.length = 0;
+    await expect(open()).rejects.toThrow();
+    expect(calls).toEqual(["info", "ps", "inspect"]);
+  }
+  host = inspected;
+  group = "max";
+  await expect(open()).rejects.toThrow(/cgroup/);
+  calls.length = 0;
+  owner = "another-owner";
+  await expect(open()).rejects.toThrow(/unresolved/);
+  expect(calls).toEqual(["info", "ps", "inspect"]);
+});
+
 test.runIf(process.env.CAPSULE_DOCKER_LIMITS_SMOKE === "1")(
   "local cgroup v2 sandbox detects an operator changing its PID cap",
   async ({ onTestFinished }) => {

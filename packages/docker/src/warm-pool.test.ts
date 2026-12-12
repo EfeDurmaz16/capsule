@@ -50,7 +50,7 @@ function fixture({ onTestFinished }: TestContext, capacity = 1) {
         break;
       case "inspect": {
         const id = args.at(-1)!;
-        if (args.some((arg) => arg.includes("NanoCpus"))) {
+        if (args.some((arg) => arg.startsWith("{{.Id}} {{.HostConfig.NanoCpus}}"))) {
           stdout = id + " 250000000 67108864 16 private";
           break;
         }
@@ -58,6 +58,7 @@ function fixture({ onTestFinished }: TestContext, capacity = 1) {
         stdout = args.includes("{{.Created}}")
           ? "2026-01-01"
           : JSON.stringify([id, "/" + c.name, image, c.running ? "running" : "exited", "2026-01-01", c.owner]);
+        if (args.some((arg) => arg.includes("NanoCpus"))) stdout += "\n" + id + " 250000000 67108864 16 private";
         break;
       }
       case "rm":
