@@ -1,3 +1,4 @@
+import { engineIdentity } from "./engine.js";
 import { ProvisioningRolledBack } from "./state.js";
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
@@ -34,20 +35,26 @@ async function checked(args: string[]) {
 // With --init the only idle tasks are docker-init, Capsule's sh loop and its
 // sleep. The fourth task is this probe. Check root ownership too, so a
 // sleep rollover cannot hide a detached task. Allow a dying stream to drain.
-async function assertIdle(id: string) {
+async function assertIdle(id: string, file?: string) {
   const probe = `set -eu
 read -r n </sys/fs/cgroup/pids.current
-[ "$n" -le 4 ]
+[ "$n" -le 4 ] || exit 75
 for status in /proc/[0-9]*/status; do
   uid=unknown
   while read -r field value rest; do
     if [ "$field" = Uid: ]; then uid=$value; break; fi
-  done <"$status"
-  [ "$uid" = 0 ]
-done`;
+  done <"$status" || exit 75
+  [ "$uid" = 0 ] || exit 75
+done
+if [ "$#" = 1 ]; then
+  chown 1000:1000 /workspace || exit 1
+  test -f "$1" || echo install
+fi`;
   for (let attempt = 0; attempt < 10; attempt++) {
-    const result = await runDocker(["exec", id, "/bin/sh", "-c", probe], { timeoutMs: 5000 });
-    if (result.exitCode === 0 && !result.timedOut) return;
+    const result = await runDocker(["exec", id, "/bin/sh", "-c", probe, "probe", ...(file ? [file] : [])], { timeoutMs: 5000 });
+    if (result.timedOut || (result.exitCode !== 0 && result.exitCode !== 75)) throw new Error("Docker idle or daemon setup check failed.");
+    if (result.exitCode === 0) return result.stdout.trim();
+    // Only a busy probe may retry. No mutation has run on this path.
     await delay(100);
   }
   throw new Error("Docker workspace is not idle. Reconcile surviving processes before recovery or migration.");
@@ -82,15 +89,28 @@ function validate({ key, sandboxStatePath, existingId }: DockerOptions) {
   if (existingId !== undefined && !digest.test(existingId)) unknown();
 }
 
-async function owned({ image, key, sandboxStatePath, existingId }: DockerOptions, observeOnly: boolean) {
+async function owned({ image, key, sandboxStatePath, existingId }: DockerOptions, mode: "open" | "cleanup") {
   let created = false;
+  let daemon: Awaited<ReturnType<typeof preflightDocker>> | undefined;
+  if (mode === "open" && existingId === undefined) daemon = await preflightDocker(image);
   const adapter = docker({
     pull: "never",
     sandboxLimits: limits,
     runner: async (args, options) => {
+      if (args.join(" ") === "info --format {{.ID}}") {
+        const identity = engineIdentity(options?.timeoutMs);
+        if (mode === "cleanup" || daemon) return identity;
+        // On reattach, overlap two read-only probes. Finish both before
+        // Capsule can claim an intent, even when either one fails.
+        const [scope, check] = await Promise.allSettled([identity, preflightDocker(image)]);
+        if (scope.status === "rejected") throw scope.reason;
+        if (check.status === "rejected") throw check.reason;
+        daemon = check.value;
+        return scope.value;
+      }
       if (args[0] !== "create") return runDocker(args, options);
       // Never replace a known container, even if the SQLite intent was lost.
-      if (observeOnly || existingId !== undefined) unknown();
+      if (mode === "cleanup" || existingId !== undefined) unknown();
       const result = await runDocker(["create", "--init", "--security-opt", "no-new-privileges", ...args.slice(1)], options);
       created = result.exitCode === 0 && !result.timedOut;
       return result;
@@ -113,7 +133,7 @@ async function owned({ image, key, sandboxStatePath, existingId }: DockerOptions
   const id = sandbox.handle.id;
   if (!digest.test(id) || (existingId !== undefined && id !== existingId)) unknown();
 
-  return { sandbox, created, id };
+  return { sandbox, created, id, daemon };
 }
 
 // Cleanup must also work with an unusable daemon or a surviving background
@@ -127,15 +147,16 @@ export async function destroyDocker(options: DockerOptions): Promise<void> {
     if (existingId !== undefined) unknown();
     return;
   }
-  const { sandbox } = await owned(options, true);
+  const { sandbox } = await owned(options, "cleanup");
   await sandbox.destroy();
 }
 
 export async function dockerBackend(options: DockerOptions) {
   validate(options);
-  const { image, key, existingId } = options;
-  const { binary, hash, file } = await preflightDocker(image);
-  const { sandbox, created, id } = await owned(options, existingId !== undefined);
+  const { key, existingId } = options;
+  const { sandbox, created, id, daemon } = await owned(options, "open");
+  if (!daemon) unknown();
+  const { binary, hash, file } = daemon;
   // Pi reconnects lazily after transport failure. Require a fresh ownership
   // and idle check through openWorkspace before starting another daemon.
   let started = false;
@@ -148,8 +169,7 @@ export async function dockerBackend(options: DockerOptions) {
   });
   const close = () => connection.close();
   try {
-    await assertIdle(id);
-    const status = await checked(["exec", id, "/bin/sh", "-ec", 'chown 1000:1000 /workspace; test -f "$1" || echo install', "setup", file]);
+    const status = await assertIdle(id, file);
     if (status === "install") await checked(["cp", binary, id + ":" + file]);
     await connection.info();
     return {
