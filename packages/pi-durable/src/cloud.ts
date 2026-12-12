@@ -2,13 +2,14 @@ import { ProvisioningRolledBack } from "./state.js";
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import { Connection, packagedDaemon, RemoteExecutionEnv, type TransportEvents } from "@earendil-works/pi-env";
-import { Sandbox, type SandboxInfo } from "e2b";
+import { ApiClient, ConnectionConfig, Sandbox, type SandboxInfo } from "e2b";
 
 interface CloudOptions {
   image: string;
   key: string;
   sandboxStatePath: string;
   existingId?: string;
+  apiKey?: string;
 }
 
 const timeoutMs = 300_000;
@@ -142,23 +143,41 @@ async function ownedId(options: CloudOptions, owner: string) {
   const metadata = { capsuleOwner: owner, capsuleKey: options.key };
   let id = existingId;
   if (!id) {
-    const page = Sandbox.list({ query: { metadata }, limit: 2 });
+    const page = Sandbox.list({ apiKey: options.apiKey, query: { metadata }, limit: 2 });
     const matches = await page.nextItems();
     if (matches.length !== 1 || page.hasNext) throw new Error(unknown);
     id = matches[0].sandboxId;
   }
   if (!/^[a-z0-9-]{1,128}$/.test(id)) throw new Error(unknown);
-  verify(await Sandbox.getInfo(id), id, owner, options);
+  verify(await Sandbox.getInfo(id, { apiKey: options.apiKey }), id, owner, options);
   return id;
 }
 
+// Sandbox.getInfo maps an error body code alone to SandboxNotFoundError.
+// Require both HTTP 404 and the provider's matching error before dropping intent.
+async function confirmRemoval(id: string, options: CloudOptions) {
+  const client = new ApiClient(new ConnectionConfig({ apiKey: options.apiKey }), { requireApiKey: true });
+  for (const delay of [0, 250, 750, 1500]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    const { response, error } = await client.api.GET("/sandboxes/{sandboxID}", {
+      params: { path: { sandboxID: id } },
+      signal: AbortSignal.timeout(5000),
+      redirect: "error",
+      cache: "no-store"
+    });
+    if (response.status === 404 && error?.code === 404) return unlink(options.sandboxStatePath);
+    if (!response.ok) break;
+  }
+  throw new Error(unknown);
+}
+
 export async function destroyCloud(options: CloudOptions) {
-  preflightCloud(options.image);
+  options = authorized(options);
   try {
     const owner = await readFile(options.sandboxStatePath, "utf8");
     const id = await ownedId(options, owner);
-    if (!(await Sandbox.kill(id))) throw new Error(unknown);
-    await unlink(options.sandboxStatePath);
+    if (!(await Sandbox.kill(id, { apiKey: options.apiKey }))) throw new Error(unknown);
+    await confirmRemoval(id, options);
   } catch {
     throw new Error("E2B cleanup unconfirmed. Check sandbox expiry.");
   }
@@ -183,11 +202,12 @@ async function acquire(options: CloudOptions) {
   const metadata = { capsuleOwner: owner, capsuleKey: key };
   if (!fresh) {
     const id = await ownedId(options, owner);
-    const box = await Sandbox.connect(id, { timeoutMs });
+    const box = await Sandbox.connect(id, { apiKey: options.apiKey, timeoutMs });
     if (box.sandboxId !== id) throw new Error(unknown);
     return { box, fresh, owner };
   }
   const box = await Sandbox.create(image, {
+    apiKey: options.apiKey,
     metadata,
     timeoutMs,
     secure: true,
@@ -198,14 +218,21 @@ async function acquire(options: CloudOptions) {
   return { box, fresh, owner };
 }
 
-export function preflightCloud(image: string) {
-  if (!process.env.E2B_API_KEY?.trim()) throw new Error("E2B_API_KEY required");
-  if (["E2B_DEBUG", "E2B_DOMAIN", "E2B_API_URL", "E2B_SANDBOX_URL"].some((name) => process.env[name])) throw new Error("E2B endpoint overrides disabled");
+export function preflightCloud(image: string, apiKey = process.env.E2B_API_KEY) {
+  if (typeof apiKey !== "string" || !apiKey.trim()) throw new Error("E2B_API_KEY required");
+  if (["E2B_ACCESS_TOKEN", "E2B_DEBUG", "E2B_DOMAIN", "E2B_API_URL", "E2B_SANDBOX_URL"].some((name) => process.env[name]))
+    throw new Error("E2B access token and endpoint overrides disabled");
   if (typeof image !== "string" || !/^[a-z0-9]{12,64}$/.test(image)) throw new Error("Expected E2B template ID");
 }
 
+function authorized(options: CloudOptions) {
+  const apiKey = options.apiKey === undefined ? process.env.E2B_API_KEY : options.apiKey;
+  preflightCloud(options.image, apiKey);
+  return { ...options, apiKey };
+}
+
 export async function cloudBackend(options: CloudOptions) {
-  preflightCloud(options.image);
+  options = authorized(options);
   if (!hex.test(options.key)) throw new Error("Expected workspace key");
   const { box, fresh, owner } = await acquire(options).catch(() => {
     throw new Error(unknown);
@@ -230,7 +257,7 @@ export async function cloudBackend(options: CloudOptions) {
     try {
       if ((await readFile(options.sandboxStatePath, "utf8")) !== owner) throw new Error(unknown);
       await box.kill();
-      await unlink(options.sandboxStatePath);
+      await confirmRemoval(sandboxId, options);
     } catch {
       throw new Error("E2B cleanup unconfirmed. Check sandbox expiry.");
     }

@@ -9,7 +9,8 @@ import { Sandbox } from "e2b";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cloudBackend, destroyCloud } from "./cloud.js";
 
-vi.mock("e2b", () => ({
+vi.mock("e2b", async (load) => ({
+  ...(await load<typeof import("e2b")>()),
   Sandbox: { create: vi.fn(), kill: vi.fn(), connect: vi.fn(), list: vi.fn(), getInfo: vi.fn() }
 }));
 
@@ -33,19 +34,27 @@ function info() {
     allowInternetAccess: false
   };
 }
+const probe = vi.fn<(request: Request) => Promise<Response>>();
 beforeEach(async () => {
+  vi.stubGlobal("fetch", probe);
+  probe.mockImplementation(async () => Response.json({ code: 404 }, { status: 404 }));
   dir = await mkdtemp(join(tmpdir(), "pi-cloud-"));
   vi.stubEnv("E2B_API_KEY", "unit-test");
-  for (const name of ["E2B_DEBUG", "E2B_DOMAIN", "E2B_API_URL", "E2B_SANDBOX_URL"]) vi.stubEnv(name, undefined);
+  for (const name of ["E2B_ACCESS_TOKEN", "E2B_DEBUG", "E2B_DOMAIN", "E2B_API_URL", "E2B_SANDBOX_URL"]) vi.stubEnv(name, undefined);
 });
 afterEach(async () => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.resetAllMocks();
   await rm(dir, { recursive: true, force: true });
 });
 
 it("rejects aliases, missing credentials and local overrides before provisioning", async () => {
   await expect(cloudBackend({ ...options(), image: "base" })).rejects.toThrow("template ID");
+  await expect(cloudBackend({ ...options(), apiKey: " " })).rejects.toThrow("E2B_API_KEY");
+  vi.stubEnv("E2B_ACCESS_TOKEN", "unrelated-user-token");
+  await expect(cloudBackend({ ...options(), apiKey: "explicit" })).rejects.toThrow("overrides");
+  vi.stubEnv("E2B_ACCESS_TOKEN", undefined);
   vi.stubEnv("E2B_DEBUG", "true");
   await expect(cloudBackend(options())).rejects.toThrow("overrides");
   vi.stubEnv("E2B_API_KEY", "");
@@ -60,6 +69,7 @@ it("persists intent before create, refuses duplicate recovery and redacts SDK er
   expect(Sandbox.create).toHaveBeenCalledWith(
     image,
     expect.objectContaining({
+      apiKey: "unit-test",
       secure: true,
       allowInternetAccess: false,
       timeoutMs: 300000,
@@ -189,7 +199,62 @@ it("observes an unresolved create for cleanup and never provisions a replacement
   vi.mocked(Sandbox.getInfo).mockResolvedValue(info() as unknown as Awaited<ReturnType<typeof Sandbox.getInfo>>);
   vi.mocked(Sandbox.kill).mockResolvedValue(true);
   await destroyCloud(options());
-  expect(Sandbox.kill).toHaveBeenCalledExactlyOnceWith(sandboxId);
+  expect(Sandbox.kill).toHaveBeenCalledExactlyOnceWith(sandboxId, { apiKey: "unit-test" });
+  expect(probe).toHaveBeenCalledOnce();
+  await expect(readFile(options().sandboxStatePath)).rejects.toMatchObject({ code: "ENOENT" });
   expect(Sandbox.connect).not.toHaveBeenCalled();
   expect(Sandbox.create).not.toHaveBeenCalled();
+});
+
+it("keeps explicit keys scoped to the client across provisioning, recovery and cleanup", async () => {
+  const apiKey = "scoped-client";
+  const opts = { ...options(), apiKey };
+  vi.mocked(Sandbox.create).mockRejectedValue(new Error(apiKey));
+  await expect(cloudBackend(opts)).rejects.toThrow(/^E2B .*Do not replay\.$/);
+  expect(Sandbox.create).toHaveBeenCalledWith(image, expect.objectContaining({ apiKey }));
+  expect(await readFile(opts.sandboxStatePath, "utf8")).toMatch(/^[a-f0-9]{64}$/);
+  await writeFile(opts.sandboxStatePath, owner);
+  vi.mocked(Sandbox.list).mockReturnValue({ nextItems: async () => [info()] } as unknown as ReturnType<typeof Sandbox.list>);
+  vi.mocked(Sandbox.getInfo).mockResolvedValue(info() as unknown as Awaited<ReturnType<typeof Sandbox.getInfo>>);
+  vi.mocked(Sandbox.connect).mockRejectedValue(new Error(apiKey));
+  await expect(cloudBackend(opts)).rejects.toThrow(/^E2B .*Do not replay\.$/);
+  expect(Sandbox.list).toHaveBeenCalledWith(expect.objectContaining({ apiKey }));
+  expect(Sandbox.getInfo).toHaveBeenCalledWith(sandboxId, { apiKey });
+  expect(Sandbox.connect).toHaveBeenCalledWith(sandboxId, expect.objectContaining({ apiKey }));
+  vi.mocked(Sandbox.kill).mockResolvedValue(true);
+  probe.mockResolvedValueOnce(Response.json({ state: "running" }));
+  await destroyCloud(opts);
+  expect(Sandbox.kill).toHaveBeenCalledExactlyOnceWith(sandboxId, { apiKey });
+  expect(probe).toHaveBeenCalledTimes(2);
+  for (const [request] of probe.mock.calls) {
+    expect(request.url).toBe("https://api.e2b.app/sandboxes/" + sandboxId);
+    expect(request.headers.get("X-API-KEY")).toBe(apiKey);
+    expect(request.headers.has("Authorization")).toBe(false);
+    expect(request.redirect).toBe("error");
+  }
+});
+
+it.each([
+  [401, 404],
+  [404, 503],
+  [500, 404],
+  [0, 0]
+])("retains intent after inconclusive deletion (HTTP %i, code %i)", async (status, code) => {
+  await writeFile(options().sandboxStatePath, owner);
+  vi.mocked(Sandbox.getInfo).mockResolvedValue(info() as unknown as Awaited<ReturnType<typeof Sandbox.getInfo>>);
+  vi.mocked(Sandbox.kill).mockResolvedValue(true);
+  if (status) probe.mockResolvedValueOnce(Response.json({ code }, { status }));
+  else probe.mockRejectedValueOnce(new Error("private upstream detail"));
+  await expect(destroyCloud({ ...options(), existingId: sandboxId })).rejects.toThrow(/^E2B cleanup unconfirmed\. Check sandbox expiry\.$/);
+  expect(Sandbox.kill).toHaveBeenCalledOnce();
+  expect(await readFile(options().sandboxStatePath, "utf8")).toBe(owner);
+});
+
+it("retains the intent if rollback cannot confirm deletion", async () => {
+  const kill = vi.fn(async () => {});
+  vi.mocked(Sandbox.create).mockResolvedValue({ sandboxId, kill, getInfo: async () => ({ ...info(), cpuCount: 8 }) } as unknown as Sandbox);
+  probe.mockRejectedValueOnce(new Error("private upstream detail"));
+  await expect(cloudBackend(options())).rejects.toThrow("cleanup unconfirmed");
+  expect(kill).toHaveBeenCalledOnce();
+  expect(await readFile(options().sandboxStatePath, "utf8")).toMatch(/^[a-f0-9]{64}$/);
 });
