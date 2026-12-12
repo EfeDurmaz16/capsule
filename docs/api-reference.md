@@ -840,6 +840,7 @@ Exports:
 - `migrateWorkspace` (function)
 - `openWorkspace` (function)
 - `restore` (function)
+- `restoreBatch` (function)
 - `snapshot` (function)
 - `Target` (interface)
 - `Workspace` (interface)

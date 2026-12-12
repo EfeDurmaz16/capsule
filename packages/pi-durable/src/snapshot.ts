@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import type { ExecutionEnv, Result } from "@earendil-works/pi-durable/env";
 
@@ -120,8 +120,7 @@ export async function snapshot(env: ExecutionEnv, paths: readonly string[]): Pro
   return { version: 1, sha256: digest(files), files };
 }
 
-/** Restore into an exclusive, empty workspace. Discard this destination on any failure. */
-export async function restore(env: ExecutionEnv, data: WorkspaceSnapshot): Promise<void> {
+function validate(data: WorkspaceSnapshot) {
   check(data?.version === 1 && Array.isArray(data.files) && data.files.length <= 128);
   const files: Entry[] = [];
   for (const entry of data.files) {
@@ -140,6 +139,12 @@ export async function restore(env: ExecutionEnv, data: WorkspaceSnapshot): Promi
     return { path, bytes, sha256 };
   });
   check(digest(files) === data.sha256);
+  return decoded;
+}
+
+/** Restore into an exclusive, empty workspace. Discard this destination on any failure. */
+export async function restore(env: ExecutionEnv, data: WorkspaceSnapshot): Promise<void> {
+  const decoded = validate(data);
   check(value(await env.fileInfo(".", ctx)).kind === "directory");
   const dir = value(await env.openDirReader(".", ctx));
   try {
@@ -158,4 +163,74 @@ export async function restore(env: ExecutionEnv, data: WorkspaceSnapshot): Promi
   await inBatches(decoded, async ({ path, bytes, sha256 }) => {
     check(hash(await read(env, path, { remaining: bytes.length })) === sha256);
   });
+}
+
+// The guest reads a single authenticated envelope. Only random names, lengths
+// and digests enter the command, never manifest paths or workspace contents.
+const unpack = String.raw`
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const sha = b => require("node:crypto").createHash("sha256").update(b).digest("hex");
+const [stage, size, digest] = process.argv.slice(1);
+function read(path, length, hash) {
+  const fd = fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const a = fs.fstatSync(fd);
+    assert(a.isFile() && a.nlink === 1 && a.size === length);
+    const bytes = Buffer.alloc(length);
+    let offset = 0;
+    while (offset < length) {
+      const n = fs.readSync(fd, bytes, offset, length - offset, offset);
+      assert(n > 0);
+      offset += n;
+    }
+    const b = fs.fstatSync(fd);
+    assert(b.size === length && b.mtimeMs === a.mtimeMs && b.nlink === 1 && sha(bytes) === hash);
+    return bytes;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+assert.deepEqual(fs.readdirSync("."), [stage]);
+const entries = JSON.parse(read(stage, Number(size), digest).toString("utf8"));
+fs.unlinkSync(stage);
+assert.equal(fs.readdirSync(".").length, 0);
+const made = new Set();
+for (const { path, base64, sha256 } of entries) {
+  const parts = path.split("/");
+  let parent = "";
+  for (const part of parts.slice(0, -1)) {
+    parent = parent ? parent + "/" + part : part;
+    if (!made.has(parent)) {
+      fs.mkdirSync(parent, { mode: 0o700 });
+      made.add(parent);
+    }
+    assert(fs.lstatSync(parent).isDirectory());
+  }
+  const data = Buffer.from(base64, "base64");
+  assert(sha(data) === sha256);
+  fs.writeFileSync(path, data, { flag: "wx", mode: 0o600, flush: true });
+}
+for (const { path, base64, sha256 } of entries) {
+  for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1))
+    assert(fs.lstatSync(path.slice(0, i)).isDirectory());
+  read(path, Buffer.byteLength(base64, "base64"), sha256);
+}
+`;
+
+/** Opt-in for trusted, exclusive POSIX workspaces with Node 22+. Discard on any failure. */
+export async function restoreBatch(env: ExecutionEnv, data: WorkspaceSnapshot): Promise<void> {
+  const decoded = validate(data);
+  const payload = Buffer.from(JSON.stringify(decoded.map(({ path, bytes, sha256 }) => ({ path, base64: bytes.toString("base64"), sha256 }))));
+  const stage = ".capsule-" + randomUUID();
+  const checksum = hash(payload);
+  try {
+    const before = value(await env.exec('node -e \'if (require("node:fs").readdirSync(".").length) process.exit(1)\'', undefined, ctx));
+    check(before.exitCode === 0);
+    value(await env.writeFile(stage, payload, ctx));
+    const result = value(await env.exec(`node -e '${unpack}' ${stage} ${payload.length} ${checksum}`, undefined, ctx));
+    check(result.exitCode === 0);
+  } catch {
+    throw new Error("Batch restore failed. Discard the destination");
+  }
 }

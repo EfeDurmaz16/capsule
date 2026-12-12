@@ -5,7 +5,7 @@ import { daytonaBackend, destroyDaytona, preflightDaytona } from "./daytona.js";
 import { restore, snapshot } from "./snapshot.js";
 import { acquire, ProvisioningRolledBack, target, type Identity, type Slot, type Target, type WorkspaceOptions } from "./state.js";
 
-export { restore, snapshot, type WorkspaceSnapshot } from "./snapshot.js";
+export { restore, restoreBatch, snapshot, type WorkspaceSnapshot } from "./snapshot.js";
 export type { Identity, Target, WorkspaceOptions } from "./state.js";
 
 function secret(lease: Lease, provider: "e2b" | "daytona") {

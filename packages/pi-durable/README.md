@@ -73,3 +73,18 @@ try {
 ```
 
 `capsule-pi doctor daytona IMAGE@sha256:DIGEST` and `capsule-pi doctor e2b TEMPLATE_ID` validate local configuration only. Neither creates a sandbox or checks billing. Treat cloud providers as migration destinations only. For a cloud source, export an authenticated, application-consistent checkpoint to an independent store and confirm source deletion before restoring into a separate writer. Retain the checkpoint on failure. No automatic fallback or replay.
+
+### Batch restore for Node workspaces
+
+Use `restoreBatch` for an exclusive, empty POSIX destination with a trusted shell and Node 22.19 or newer on PATH. The source must be quiescent. The same path, digest, content and size checks as `restore` run before remote I/O.
+
+```js
+import { restoreBatch, snapshot } from "@capsule-sdk/pi-durable";
+
+const checkpoint = await snapshot(source.env, ["package.json", "src/index.js"]);
+await restoreBatch(destination.env, checkpoint);
+```
+
+A preflight checks the empty destination. One binary write stages the validated files in a randomly named envelope. A fixed guest command verifies the envelope digest before parsing, creates files exclusively and reads them back with SHA-256 checks. File bytes and manifest paths stay out of command arguments. Allow space for a base64 envelope of roughly 11 MiB at the 8 MiB payload limit. Use only a trusted runtime and private workspace with no concurrent writers. Do not run against an untrusted shell or guest executable.
+
+The caller owns source fencing, authenticating a persisted checkpoint and authorizing the destination. On any failure, discard the destination and reconcile cleanup. A lost response can leave staged data or a partial or complete restore. There is no automatic retry or fallback. The existing `restore` API remains available for environments without Node.
