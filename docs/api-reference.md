@@ -826,6 +826,27 @@ Exports:
 - `NeonClientOptions` (interface)
 - `NeonRequestOptions` (interface)
 
+## @capsule-sdk/pi-durable
+
+- Package: `@capsule-sdk/pi-durable`
+- Import: `import { ... } from "@capsule-sdk/pi-durable"`
+- Runtime entrypoint: `./dist/index.js`
+- Type declarations: `./dist/index.d.ts`
+- Source: `packages/pi-durable/src/index.ts`
+
+Exports:
+- `cleanupWorkspace` (function)
+- `Identity` (interface)
+- `migrateWorkspace` (function)
+- `openWorkspace` (function)
+- `restore` (function)
+- `snapshot` (function)
+- `Target` (interface)
+- `Workspace` (interface)
+- `WorkspaceOptions` (type)
+- `WorkspaceSnapshot` (interface)
+- `workspaceStatus` (function)
+
 ## @capsule-sdk/presets
 
 - Package: `@capsule-sdk/presets`

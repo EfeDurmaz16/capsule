@@ -26,7 +26,7 @@ Before the first publish, verify manually with the npm account that will publish
 
 1. The npm organization for the `@capsule-sdk` scope, which every package manifest uses, exists and is controlled by the publishing team. The repository audit only checks that names use this scope; it cannot prove account ownership or registry availability.
 2. The publishing account has owner or maintainer permission for `@capsule-sdk`.
-3. Every intended public `@capsule-sdk/*` package name (ai, azure, bridge-worker, cli, cloud-run, cloudflare, core, daytona, docker, e2b, ec2, ecs, fly, gce, kubernetes, lambda, mock, modal, neon, presets, preview, store-jsonl, store-sqlite, vercel) is available under it.
+3. Every intended public `@capsule-sdk/*` package name (ai, azure, bridge-worker, cli, cloud-run, cloudflare, core, daytona, docker, e2b, ec2, ecs, fly, gce, kubernetes, lambda, mock, modal, neon, pi-durable, presets, preview, store-jsonl, store-sqlite, vercel) is available under it.
 4. Two-factor authentication and npm provenance requirements match the release workflow.
 5. For token-based publication, set the GitHub Actions secret `NPM_TOKEN` to a granular access token with read/write publish access to the `@capsule-sdk` scope and Bypass 2FA enabled. An organization-management grant alone cannot publish a package. The release step lets Changesets configure npm authentication. npm plans to retire direct granular-token publication in January 2027. [npm access token rules](https://docs.npmjs.com/about-access-tokens/)
 6. The first release PR from Changesets is reviewed before publishing.

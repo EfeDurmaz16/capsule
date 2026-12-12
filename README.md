@@ -33,6 +33,7 @@ Capsule supports Docker, E2B, Daytona, Modal, Cloud Run, Cloudflare, Vercel, Neo
 
 ## More examples
 
+- [Recover a Pi Durable workspace after a crash](packages/pi-durable/README.md)
 - [Prepare Docker workers ahead of demand](docs/docker-warm-pool.md)
 - [Run a Capsule worker for Fabric](docs/bridge-protocol.md)
 - [Resume a Cloud Run or ECS deployment](examples/dual-deploy/README.md)
