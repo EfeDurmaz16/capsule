@@ -50,3 +50,11 @@ export {
 export * from "./wire.js";
 export { vercelDriver, type VercelDriverOptions } from "./vercel.js";
 export { vercelWorkerPool, type VercelWorkerObservation, type VercelWorkerPoolOptions, type VercelWorkerRequest } from "./vercel-worker-pool.js";
+export {
+  daytonaWorkerPool,
+  type DaytonaWorkerClient,
+  type DaytonaWorkerObservation,
+  type DaytonaWorkerPoolOptions,
+  type DaytonaWorkerRecord,
+  type DaytonaWorkerRequest
+} from "./daytona-worker-pool.js";
