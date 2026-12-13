@@ -2,9 +2,17 @@ import { Daytona } from "@daytona/sdk";
 
 type Labels = Record<string, string>;
 type Worker = {
-  id: string; name: string; state: string; labels: Labels;
-  target?: string; snapshot?: string; public?: boolean; networkBlockAll?: boolean;
-  autoDestroyAt?: string; autoDeleteInterval?: number; autoStopInterval?: number;
+  id: string;
+  name: string;
+  state: string;
+  labels: Labels;
+  target?: string;
+  snapshot?: string;
+  public?: boolean;
+  networkBlockAll?: boolean;
+  autoDestroyAt?: string;
+  autoDeleteInterval?: number;
+  autoStopInterval?: number;
 };
 type Spec = { name: string; target: string; snapshot: string; labels: Labels };
 
@@ -24,7 +32,7 @@ function object(value: unknown): value is Record<string, unknown> {
 }
 
 function labels(value: unknown): value is Labels {
-  return object(value) && Object.values(value).every(item => typeof item === "string");
+  return object(value) && Object.values(value).every((item) => typeof item === "string");
 }
 
 function identifier(value: unknown): value is string {
@@ -32,13 +40,23 @@ function identifier(value: unknown): value is string {
 }
 
 function worker(value: unknown, expectedId?: string): Worker {
-  if (!object(value) || !identifier(value.id) || (expectedId !== undefined && value.id !== expectedId)
-    || typeof value.name !== "string" || !value.name || typeof value.state !== "string" || !value.state
-    || !labels(value.labels)) {
+  if (
+    !object(value) ||
+    !identifier(value.id) ||
+    (expectedId !== undefined && value.id !== expectedId) ||
+    typeof value.name !== "string" ||
+    !value.name ||
+    typeof value.state !== "string" ||
+    !value.state ||
+    !labels(value.labels)
+  ) {
     throw new Error("Invalid Daytona worker response.");
   }
   return {
-    id: value.id, name: value.name, state: value.state, labels: { ...value.labels },
+    id: value.id,
+    name: value.name,
+    state: value.state,
+    labels: { ...value.labels },
     target: typeof value.target === "string" ? value.target : undefined,
     snapshot: typeof value.snapshot === "string" ? value.snapshot : undefined,
     public: typeof value.public === "boolean" ? value.public : undefined,
@@ -61,21 +79,34 @@ export function localDaytonaWorkerClient({ origin, target }: { origin: string; t
 
 /** Private ephemeral workers for a trusted lease authority. Keep the provider key off the guest. */
 export function daytonaWorkerClient({ apiKey, target, ttlMinutes, autoStopInterval, networkBlockAll }: DaytonaWorkerClientOptions) {
-  if (!apiKey?.trim() || /\s/.test(apiKey) || !identifier(target)
-    || !Number.isSafeInteger(ttlMinutes) || ttlMinutes < 1
-    || !Number.isSafeInteger(autoStopInterval) || autoStopInterval < 1 || autoStopInterval > ttlMinutes) {
+  if (
+    !apiKey?.trim() ||
+    /\s/.test(apiKey) ||
+    !identifier(target) ||
+    !Number.isSafeInteger(ttlMinutes) ||
+    ttlMinutes < 1 ||
+    !Number.isSafeInteger(autoStopInterval) ||
+    autoStopInterval < 1 ||
+    autoStopInterval > ttlMinutes
+  ) {
     throw new Error("Expected a Daytona key, target and positive time limits with idle stop no later than expiry.");
   }
   if (networkBlockAll !== undefined && networkBlockAll !== true) {
     throw new Error("Set networkBlockAll to true or omit it.");
   }
   return client("https://app.daytona.io/api", apiKey, target, {
-    ttlMinutes, autoStopInterval, ...(networkBlockAll && { networkBlockAll })
+    ttlMinutes,
+    autoStopInterval,
+    ...(networkBlockAll && { networkBlockAll })
   });
 }
 
-function client(apiUrl: string, apiKey: string, target: string,
-  settings?: Pick<DaytonaWorkerClientOptions, "ttlMinutes" | "autoStopInterval" | "networkBlockAll">) {
+function client(
+  apiUrl: string,
+  apiKey: string,
+  target: string,
+  settings?: Pick<DaytonaWorkerClientOptions, "ttlMinutes" | "autoStopInterval" | "networkBlockAll">
+) {
   const timeoutMs = settings ? 15_000 : 5_000;
   const sdk = new Daytona({ apiUrl, apiKey, target, useDeprecatedPolling: true, requestTimeoutMs: timeoutMs });
 
@@ -90,13 +121,15 @@ function client(apiUrl: string, apiKey: string, target: string,
   async function resource(method: "GET" | "DELETE", id: string, signal = AbortSignal.timeout(timeoutMs)) {
     if (!identifier(id)) throw new Error("Invalid Daytona sandbox ID.");
     const reply = await fetch(apiUrl + "/sandbox/" + id, {
-      method, headers: { authorization: "Bearer " + apiKey }, redirect: "error", signal
+      method,
+      headers: { authorization: "Bearer " + apiKey },
+      redirect: "error",
+      signal
     });
     // SDK get() may issue a second toolbox request whose 404 is not a sandbox deletion.
     if (method === "GET" && reply.status === 404) {
       const body: unknown = await reply.json();
-      if (object(body) && (body.message === "Sandbox not found"
-        || body.message === `Sandbox with ID or name ${id} not found`)) return null;
+      if (object(body) && (body.message === "Sandbox not found" || body.message === `Sandbox with ID or name ${id} not found`)) return null;
     }
     if (!reply.ok) throw new Error(`Daytona sandbox ${method} returned ${reply.status}.`);
     return reply;
@@ -111,10 +144,16 @@ function client(apiUrl: string, apiKey: string, target: string,
     async create(spec: Spec): Promise<Worker> {
       if (spec.target !== target) throw new Error("Daytona worker target changed.");
       if (!spec.name?.trim() || !spec.snapshot?.trim() || !labels(spec.labels)) throw new Error("Invalid Daytona worker request.");
-      const sandbox = await sdk.create({
-        name: spec.name, snapshot: spec.snapshot, labels: { ...spec.labels }, public: false,
-        ...(settings && { ...settings, ephemeral: true })
-      }, { timeout: settings ? 65 : 5 });
+      const sandbox = await sdk.create(
+        {
+          name: spec.name,
+          snapshot: spec.snapshot,
+          labels: { ...spec.labels },
+          public: false,
+          ...(settings && { ...settings, ephemeral: true })
+        },
+        { timeout: settings ? 65 : 5 }
+      );
       return worker(sandbox);
     },
     async list(match: Labels): Promise<Worker[]> {
@@ -136,7 +175,7 @@ function client(apiUrl: string, apiKey: string, target: string,
         if (reply === null) return;
         const record: unknown = await reply.json();
         if (!object(record) || record.id !== id) throw new Error("Daytona deletion identity changed.");
-        await new Promise(resolve => setTimeout(resolve, Math.min(100 * (attempt + 1), 800)));
+        await new Promise((resolve) => setTimeout(resolve, Math.min(100 * (attempt + 1), 800)));
       }
       throw new Error("Daytona sandbox removal not confirmed.");
     },
@@ -150,8 +189,13 @@ function client(apiUrl: string, apiKey: string, target: string,
       if (settings?.networkBlockAll && handle.networkBlockAll !== true) {
         throw new Error("Daytona SDK handle did not confirm the worker network block.");
       }
-      if (handle.id !== id || handle.public !== false || handle.target !== target || handle.state !== "started"
-        || (expectedSnapshot !== undefined && handle.snapshot !== expectedSnapshot)) {
+      if (
+        handle.id !== id ||
+        handle.public !== false ||
+        handle.target !== target ||
+        handle.state !== "started" ||
+        (expectedSnapshot !== undefined && handle.snapshot !== expectedSnapshot)
+      ) {
         throw new Error("Daytona worker is unavailable or outside the requested scope.");
       }
       return handle;

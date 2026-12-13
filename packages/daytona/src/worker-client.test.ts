@@ -12,10 +12,13 @@ async function fixture(handle: RequestListener) {
   const server = createServer(handle);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  shutdown.push(() => new Promise<void>(resolve => {
-    server.close(() => resolve());
-    server.closeAllConnections();
-  }));
+  shutdown.push(
+    () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      })
+  );
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Expected an HTTP listener.");
   const origin = "http://127.0.0.1:" + address.port;
@@ -23,7 +26,7 @@ async function fixture(handle: RequestListener) {
 }
 
 afterEach(async () => {
-  await Promise.all(shutdown.splice(0).map(close => close()));
+  await Promise.all(shutdown.splice(0).map((close) => close()));
 });
 
 describe("local Daytona worker client", () => {
@@ -62,8 +65,14 @@ describe("local Daytona worker client", () => {
     expect(await client.get(created.id)).toEqual(created);
     await client.delete(created.id);
     expect(await client.get(created.id)).toBeNull();
-    expect(calls).toEqual(["POST /api/sandbox", "GET /api/sandbox", "GET /api/sandbox",
-      "GET /api/sandbox/sandbox-1", "DELETE /api/sandbox/sandbox-1", "GET /api/sandbox/sandbox-1"]);
+    expect(calls).toEqual([
+      "POST /api/sandbox",
+      "GET /api/sandbox",
+      "GET /api/sandbox",
+      "GET /api/sandbox/sandbox-1",
+      "DELETE /api/sandbox/sandbox-1",
+      "GET /api/sandbox/sandbox-1"
+    ]);
     expect(new Set(keys)).toEqual(new Set(["Bearer local-emulator-key"]));
   });
 
@@ -98,8 +107,13 @@ describe("local Daytona worker client", () => {
   });
 
   it("rejects non-local or ambiguous endpoints before setup", () => {
-    for (const origin of ["https://example.com", "http://localhost:3000", "http://127.0.0.1:3000/api",
-      "http://127.0.0.1:3000@evil.example", "http://127.0.0.1:0"]) {
+    for (const origin of [
+      "https://example.com",
+      "http://localhost:3000",
+      "http://127.0.0.1:3000/api",
+      "http://127.0.0.1:3000@evil.example",
+      "http://127.0.0.1:0"
+    ]) {
       expect(() => localDaytonaWorkerClient({ origin, target })).toThrow();
     }
   });

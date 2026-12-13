@@ -24,6 +24,8 @@ To run actual code, follow the [Docker CLI quickstart](packages/cli/README.md) o
 
 Capsule supports Docker, E2B, Daytona, Modal, Cloud Run, Cloudflare, Vercel, Neon, Kubernetes, Lambda, ECS, EC2, Fly Machines, and Azure Container Apps. See the [provider matrix](docs/provider-matrix.md) for available operations and limitations.
 
+[Try the experimental Daytona worker pool locally](docs/bridge-protocol.md#try-the-worker-pool-locally).
+
 ## How it works
 
 - Adapters declare what they support. An unsupported call returns a typed error.

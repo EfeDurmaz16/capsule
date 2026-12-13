@@ -19,7 +19,9 @@ function fixture(onTestFinished: (cleanup: () => void) => void) {
     }),
     get: vi.fn<DaytonaWorkerClient["get"]>(async (id) => workers.get(id) ?? null),
     list: vi.fn<DaytonaWorkerClient["list"]>(async () => Array.from(workers.values())),
-    delete: vi.fn<DaytonaWorkerClient["delete"]>(async (id) => { workers.delete(id); })
+    delete: vi.fn<DaytonaWorkerClient["delete"]>(async (id) => {
+      workers.delete(id);
+    })
   };
   const pools: ReturnType<typeof daytonaWorkerPool>[] = [];
   const open = (owner = "owner-1") => {
@@ -31,7 +33,15 @@ function fixture(onTestFinished: (cleanup: () => void) => void) {
     for (const p of pools) p.close();
     rmSync(root, { force: true, recursive: true });
   });
-  return { client, workers, open, pool: open(), expire: () => { time = request.requestedAtMs + request.ttlMs; } };
+  return {
+    client,
+    workers,
+    open,
+    pool: open(),
+    expire: () => {
+      time = request.requestedAtMs + request.ttlMs;
+    }
+  };
 }
 
 it("recovers a lost create reply, then reopens by immutable ID without allocating again", async ({ onTestFinished }) => {
@@ -131,7 +141,9 @@ it("allows only one sender when a second pool opens during the initial create", 
   const { pool, client, open } = fixture(onTestFinished);
   const create = client.create.getMockImplementation()!;
   let unblock!: () => void;
-  const paused = new Promise<void>((resolve) => { unblock = resolve; });
+  const paused = new Promise<void>((resolve) => {
+    unblock = resolve;
+  });
   client.create.mockImplementationOnce(async (spec) => {
     await paused;
     return create(spec);

@@ -146,11 +146,23 @@ The live client sends one DELETE per release attempt. A transient deletion
 record may have changed labels or a different name. After acknowledgement,
 the client only polls the same ID for a bounded interval. The pool then
 checks the resource again. On an ambiguous outcome, observe before retrying.
-The clients use the pinned SDK for create and list. They check the SDK
+The frozen workspace uses the SDK version in pnpm-lock.yaml for create and list. They check the SDK
 transport configuration at startup and fail closed on incompatible versions.
 
-Run the local contract tests from the Capsule root with
-`pnpm exec vitest run packages/daytona/src/*worker-client.test.ts packages/bridge-worker/src/daytona-worker-pool.test.ts`.
+#### Try the worker pool locally
+
+Use Node 24 and pnpm 10.32.1 from the Capsule root. No provider account
+or credentials are needed. These tests exercise the pool and client with
+local fixtures, including a lost create response and delayed deletion.
+
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm --filter '@capsule-sdk/daytona...' --filter '@capsule-sdk/bridge-worker...' run build
+pnpm exec vitest run packages/daytona/src/*worker-client.test.ts packages/bridge-worker/src/daytona-worker-pool.test.ts
+```
+
+For a runnable example with two workers and a checkpoint, see the
+[Fabric walkthrough](https://github.com/EfeDurmaz16/fabric/tree/codex/daytona-proto/examples/daytona-fleet).
 
 ### Recoverable Vercel workers
 

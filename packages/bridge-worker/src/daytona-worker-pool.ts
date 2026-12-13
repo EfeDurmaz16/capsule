@@ -28,9 +28,7 @@ export interface DaytonaWorkerRequest {
   ttlMs: number;
 }
 
-export type DaytonaWorkerObservation =
-  | { id: string; status: "present"; state: string }
-  | { id: string; status: "absent" };
+export type DaytonaWorkerObservation = { id: string; status: "present"; state: string } | { id: string; status: "absent" };
 
 export interface DaytonaWorkerPoolOptions {
   owner: string;
@@ -75,8 +73,14 @@ export function daytonaWorkerPool({ owner, statePath, client, now = Date.now }: 
   async function locate(request: DaytonaWorkerRequest, action: Action) {
     const { lease, target, snapshot, requestedAtMs, ttlMs } = request;
     const expiresAtMs = requestedAtMs + ttlMs;
-    if (![lease, target, snapshot].every((s) => s.trim()) || !Number.isSafeInteger(requestedAtMs)
-      || requestedAtMs < 0 || !Number.isSafeInteger(ttlMs) || ttlMs <= 0 || !Number.isSafeInteger(expiresAtMs)) {
+    if (
+      ![lease, target, snapshot].every((s) => s.trim()) ||
+      !Number.isSafeInteger(requestedAtMs) ||
+      requestedAtMs < 0 ||
+      !Number.isSafeInteger(ttlMs) ||
+      ttlMs <= 0 ||
+      !Number.isSafeInteger(expiresAtMs)
+    ) {
       throw new Error("Invalid Daytona worker request.");
     }
     const key = createHash("sha256").update(lease).digest("hex");
@@ -97,9 +101,10 @@ export function daytonaWorkerPool({ owner, statePath, client, now = Date.now }: 
     // The winning insert is the only create permit. A crash at this boundary
     // can leave an unresolved lease. An empty list never authorizes a retry.
     if (action === "ensure") checkTime();
-    const send = action === "ensure" && store.prepare(
-      "INSERT INTO capsule_daytona_worker_v1 (key, config, nonce) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING"
-    ).run(key, config, randomUUID()).changes === 1;
+    const send =
+      action === "ensure" &&
+      store.prepare("INSERT INTO capsule_daytona_worker_v1 (key, config, nonce) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING").run(key, config, randomUUID())
+        .changes === 1;
     const current = claim();
     const drain = () => {
       store.prepare("UPDATE capsule_daytona_worker_v1 SET draining=1 WHERE key=? AND nonce=?").run(key, current.nonce);
@@ -107,8 +112,13 @@ export function daytonaWorkerPool({ owner, statePath, client, now = Date.now }: 
     if (action === "release") drain();
     const labels = { "fabric.lease": key, "capsule.worker-lease": current.nonce };
     const verify = (record: DaytonaWorkerRecord, expectedId?: string) => {
-      if (!record?.id?.trim() || (expectedId !== undefined && record.id !== expectedId) || record.name !== name
-        || !record.state?.trim() || !Object.entries(labels).every(([k, v]) => record.labels?.[k] === v)) {
+      if (
+        !record?.id?.trim() ||
+        (expectedId !== undefined && record.id !== expectedId) ||
+        record.name !== name ||
+        !record.state?.trim() ||
+        !Object.entries(labels).every(([k, v]) => record.labels?.[k] === v)
+      ) {
         throw new Error("Daytona worker ownership or identity mismatch.");
       }
       return record;
@@ -131,9 +141,11 @@ export function daytonaWorkerPool({ owner, statePath, client, now = Date.now }: 
         created = matches[0];
       }
       id = verify(created).id;
-      if (store.prepare(
-        "UPDATE capsule_daytona_worker_v1 SET id=? WHERE key=? AND nonce=? AND (id IS NULL OR id=?)"
-      ).run(id, key, current.nonce, id).changes !== 1) throw new Error("Daytona sandbox identity changed.");
+      if (
+        store.prepare("UPDATE capsule_daytona_worker_v1 SET id=? WHERE key=? AND nonce=? AND (id IS NULL OR id=?)").run(id, key, current.nonce, id).changes !==
+        1
+      )
+        throw new Error("Daytona sandbox identity changed.");
     }
 
     const read = async () => {
