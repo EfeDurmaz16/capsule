@@ -1,10 +1,21 @@
 import { Daytona } from "@daytona/sdk";
 
 type Labels = Record<string, string>;
-type Worker = { id: string; name: string; state: string; labels: Labels };
+type Worker = {
+  id: string; name: string; state: string; labels: Labels;
+  target?: string; snapshot?: string; public?: boolean;
+  autoDestroyAt?: string; autoDeleteInterval?: number; autoStopInterval?: number;
+};
 type Spec = { name: string; target: string; snapshot: string; labels: Labels };
-const apiKey = "local-emulator-key";
-const timeoutMs = 5_000;
+
+export interface DaytonaWorkerClientOptions {
+  apiKey: string;
+  target: string;
+  /** Hard lifetime from creation, including idle time. Must be greater than zero. */
+  ttlMinutes: number;
+  /** Stop after this many idle minutes. Ephemeral workers are deleted on stop. */
+  autoStopInterval: number;
+}
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -24,7 +35,15 @@ function worker(value: unknown, expectedId?: string): Worker {
     || !labels(value.labels)) {
     throw new Error("Invalid Daytona worker response.");
   }
-  return { id: value.id, name: value.name, state: value.state, labels: { ...value.labels } };
+  return {
+    id: value.id, name: value.name, state: value.state, labels: { ...value.labels },
+    target: typeof value.target === "string" ? value.target : undefined,
+    snapshot: typeof value.snapshot === "string" ? value.snapshot : undefined,
+    public: typeof value.public === "boolean" ? value.public : undefined,
+    autoDestroyAt: typeof value.autoDestroyAt === "string" ? value.autoDestroyAt : undefined,
+    autoDeleteInterval: typeof value.autoDeleteInterval === "number" ? value.autoDeleteInterval : undefined,
+    autoStopInterval: typeof value.autoStopInterval === "number" ? value.autoStopInterval : undefined
+  };
 }
 
 /** Exercise the pinned Daytona SDK against a local emulator. Never takes a provider credential. */
@@ -32,26 +51,43 @@ export function localDaytonaWorkerClient({ origin, target }: { origin: string; t
   if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin) || new URL(origin).origin !== origin || !identifier(target)) {
     throw new Error("Daytona worker fixture requires a loopback origin and target.");
   }
-  const apiUrl = origin + "/api";
+  const { sandbox: _sandbox, ...fixture } = client(origin + "/api", "local-emulator-key", target);
+  return fixture;
+}
+
+/** Private ephemeral workers for a trusted lease authority. Keep the provider key off the guest. */
+export function daytonaWorkerClient({ apiKey, target, ttlMinutes, autoStopInterval }: DaytonaWorkerClientOptions) {
+  if (!apiKey?.trim() || /\s/.test(apiKey) || !identifier(target)
+    || !Number.isSafeInteger(ttlMinutes) || ttlMinutes < 1
+    || !Number.isSafeInteger(autoStopInterval) || autoStopInterval < 1 || autoStopInterval > ttlMinutes) {
+    throw new Error("Expected a Daytona key, target and positive time limits with idle stop no later than expiry.");
+  }
+  return client("https://app.daytona.io/api", apiKey, target, { ttlMinutes, autoStopInterval });
+}
+
+function client(apiUrl: string, apiKey: string, target: string,
+  lifetime?: Pick<DaytonaWorkerClientOptions, "ttlMinutes" | "autoStopInterval">) {
+  const timeoutMs = lifetime ? 15_000 : 5_000;
   const sdk = new Daytona({ apiUrl, apiKey, target, useDeprecatedPolling: true, requestTimeoutMs: timeoutMs });
 
   // SDK 0.214.0 has no public transport hook. Constrain only this client's API
   // requests. Fail closed if the pinned SDK's configuration shape changes.
   const config: unknown = Reflect.get(sdk, "clientConfig");
   if (!object(config) || !object(config.baseOptions) || config.basePath !== apiUrl) {
-    throw new Error("Cannot restrict Daytona SDK transport to the fixture.");
+    throw new Error("Cannot restrict Daytona SDK transport to the selected origin.");
   }
   Object.assign(config.baseOptions, { maxRedirects: 0, proxy: false, adapter: "http" });
 
-  async function resource(method: "GET" | "DELETE", id: string) {
+  async function resource(method: "GET" | "DELETE", id: string, signal = AbortSignal.timeout(timeoutMs)) {
     if (!identifier(id)) throw new Error("Invalid Daytona sandbox ID.");
     const reply = await fetch(apiUrl + "/sandbox/" + id, {
-      method, headers: { authorization: "Bearer " + apiKey }, redirect: "error", signal: AbortSignal.timeout(timeoutMs)
+      method, headers: { authorization: "Bearer " + apiKey }, redirect: "error", signal
     });
     // SDK get() may issue a second toolbox request whose 404 is not a sandbox deletion.
     if (method === "GET" && reply.status === 404) {
       const body: unknown = await reply.json();
-      if (object(body) && body.message === "Sandbox not found") return null;
+      if (object(body) && (body.message === "Sandbox not found"
+        || body.message === `Sandbox with ID or name ${id} not found`)) return null;
     }
     if (!reply.ok) throw new Error(`Daytona sandbox ${method} returned ${reply.status}.`);
     return reply;
@@ -60,9 +96,11 @@ export function localDaytonaWorkerClient({ origin, target }: { origin: string; t
   return {
     async create(spec: Spec): Promise<Worker> {
       if (spec.target !== target) throw new Error("Daytona worker target changed.");
+      if (!spec.name?.trim() || !spec.snapshot?.trim() || !labels(spec.labels)) throw new Error("Invalid Daytona worker request.");
       const sandbox = await sdk.create({
-        name: spec.name, snapshot: spec.snapshot, labels: { ...spec.labels }, public: false
-      }, { timeout: timeoutMs / 1_000 });
+        name: spec.name, snapshot: spec.snapshot, labels: { ...spec.labels }, public: false,
+        ...(lifetime && { ...lifetime, ephemeral: true })
+      }, { timeout: lifetime ? 65 : 5 });
       return worker(sandbox);
     },
     async list(match: Labels): Promise<Worker[]> {
@@ -78,6 +116,27 @@ export function localDaytonaWorkerClient({ origin, target }: { origin: string; t
     },
     async delete(id: string): Promise<void> {
       await resource("DELETE", id);
+      if (!lifetime) return;
+      // Acknowledged deletes can briefly leave a renamed, unlabelled tombstone.
+      // Never adopt that object or send another mutation. Only wait for exact-ID absence.
+      const deadline = AbortSignal.timeout(timeoutMs);
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const reply = await resource("GET", id, deadline);
+        if (reply === null) return;
+        const record: unknown = await reply.json();
+        if (!object(record) || record.id !== id) throw new Error("Daytona deletion identity changed.");
+        await new Promise(resolve => setTimeout(resolve, Math.min(100 * (attempt + 1), 800)));
+      }
+      throw new Error("Daytona sandbox removal not confirmed.");
+    },
+    async sandbox(id: string, expectedSnapshot?: string) {
+      if (!identifier(id)) throw new Error("Invalid Daytona sandbox ID.");
+      const handle = await sdk.get(id);
+      if (handle.id !== id || handle.public !== false || handle.target !== target || handle.state !== "started"
+        || (expectedSnapshot !== undefined && handle.snapshot !== expectedSnapshot)) {
+        throw new Error("Daytona worker is unavailable or outside the requested scope.");
+      }
+      return handle;
     }
   };
 }

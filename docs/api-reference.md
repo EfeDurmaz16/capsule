@@ -630,6 +630,8 @@ Exports:
 - `daytona` (function)
 - `DaytonaAdapterOptions` (interface)
 - `daytonaCapabilities` (const)
+- `daytonaWorkerClient` (function)
+- `DaytonaWorkerClientOptions` (interface)
 - `localDaytonaWorkerClient` (function)
 
 ## @capsule-sdk/docker

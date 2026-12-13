@@ -110,12 +110,19 @@ How the worker applies the protocol:
 
 Evidence: `packages/bridge-worker/src/*.test.ts` run all 24 scenarios, 58 cases and 15 frames and check that every refusal left the fixture provider's effect log empty; `attach.test.ts` proves that a create whose answer died with its worker is attached by the next worker and never made again, and that its cleanup is refused without a fresh destroy grant before any effect, and `docker.test.ts` proves the same attach by operation label on the Docker profile; the pack smoke runs the packed bin outside the repository; `pnpm bridge:docker-smoke` proves the Docker profile on a local engine, and the CI job `bridge-docker-smoke` runs it with `--require` on a digest-pinned busybox the job pulls first; `benchmarks/after/bridge` holds spawn and round-trip measurements with raw data. From the other side, Fabric's `crates/fabric-bridge/tests/capsule_worker.rs` spawns this worker, replays every shared scenario over its stdio with Fabric's own framing and parser, and runs Fabric's client and journal against the fixture and Docker profiles, M4's lost create, lost destroy and unsent create included; `benchmarks/after/bridge/fabric-client` holds that run's raw timings, and `benchmarks/after/bridge/m4-reconcile` the M4 runs (the Node worker and the executable, each with and without the engine), this worker's artifact and Docker smokes and its gates.
 
-### Local Daytona worker experiment
+### Daytona workers
 
 Use the experimental `daytonaWorkerPool` export from the bridge worker with
-`localDaytonaWorkerClient` from the Daytona adapter. This fixture accepts a
-loopback HTTP origin and uses a synthetic key. There is no Daytona CLI profile,
-live identity or remote process launcher in this experiment.
+a client from `@capsule-sdk/daytona`. The local fixture
+`localDaytonaWorkerClient({ origin, target })` accepts a loopback HTTP
+origin and uses a synthetic key. For an explicit live run on Daytona Cloud,
+use `daytonaWorkerClient({ apiKey, target, ttlMinutes, autoStopInterval })`.
+Both limits are positive minutes. Keep the provider key on the authority.
+The client requests private ephemeral workers from the named snapshot.
+After `pool.ensure(request)`, use `client.sandbox(worker.id, request.snapshot)`
+to obtain the SDK handle for that running worker. This lookup checks the
+ID, target, snapshot and private status before returning the handle.
+Always release through the pool in a finally block.
 
 Keep the SQLite state path private and dedicated to one provider scope.
 A lease binds the owner, target, snapshot and time window. Only the first
@@ -127,11 +134,15 @@ first create can require operator intervention.
 A stopped resource still exists. Release checks ownership and reads the
 sandbox by ID after deletion. A toolbox error, a timeout or the DELETE
 response alone cannot establish absence. The caller owns cleanup on expiry.
-The fixture uses the pinned SDK for create and list. It checks the SDK
-transport configuration at startup and fails closed on incompatible versions.
+The live client sends one DELETE per release attempt. A transient deletion
+record may have changed labels or a different name. After acknowledgement,
+the client only polls the same ID for a bounded interval. The pool then
+checks the resource again. On an ambiguous outcome, observe before retrying.
+The clients use the pinned SDK for create and list. They check the SDK
+transport configuration at startup and fail closed on incompatible versions.
 
 Run the local contract tests from the Capsule root with
-`pnpm exec vitest run packages/daytona/src/worker-client.test.ts packages/bridge-worker/src/daytona-worker-pool.test.ts`.
+`pnpm exec vitest run packages/daytona/src/*worker-client.test.ts packages/bridge-worker/src/daytona-worker-pool.test.ts`.
 
 ### Recoverable Vercel workers
 
