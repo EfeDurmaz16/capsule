@@ -94,6 +94,12 @@ Exports:
 - `ConfigError` (class)
 - `correlation` (function)
 - `CreateParams` (interface)
+- `DaytonaWorkerClient` (interface)
+- `DaytonaWorkerObservation` (type)
+- `daytonaWorkerPool` (function)
+- `DaytonaWorkerPoolOptions` (interface)
+- `DaytonaWorkerRecord` (interface)
+- `DaytonaWorkerRequest` (interface)
 - `decodeBody` (function)
 - `DestroyParams` (type)
 - `DispatchContext` (interface)
@@ -624,6 +630,7 @@ Exports:
 - `daytona` (function)
 - `DaytonaAdapterOptions` (interface)
 - `daytonaCapabilities` (const)
+- `localDaytonaWorkerClient` (function)
 
 ## @capsule-sdk/docker
 
