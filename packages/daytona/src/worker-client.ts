@@ -3,7 +3,7 @@ import { Daytona } from "@daytona/sdk";
 type Labels = Record<string, string>;
 type Worker = {
   id: string; name: string; state: string; labels: Labels;
-  target?: string; snapshot?: string; public?: boolean;
+  target?: string; snapshot?: string; public?: boolean; networkBlockAll?: boolean;
   autoDestroyAt?: string; autoDeleteInterval?: number; autoStopInterval?: number;
 };
 type Spec = { name: string; target: string; snapshot: string; labels: Labels };
@@ -15,6 +15,8 @@ export interface DaytonaWorkerClientOptions {
   ttlMinutes: number;
   /** Stop after this many idle minutes. Ephemeral workers are deleted on stop. */
   autoStopInterval: number;
+  /** Require a provider-confirmed outbound block before opening a worker session. */
+  networkBlockAll?: true;
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -40,6 +42,8 @@ function worker(value: unknown, expectedId?: string): Worker {
     target: typeof value.target === "string" ? value.target : undefined,
     snapshot: typeof value.snapshot === "string" ? value.snapshot : undefined,
     public: typeof value.public === "boolean" ? value.public : undefined,
+    // Do not infer enforcement from a create echo, list result or request parameter.
+    ...(expectedId && typeof value.networkBlockAll === "boolean" && { networkBlockAll: value.networkBlockAll }),
     autoDestroyAt: typeof value.autoDestroyAt === "string" ? value.autoDestroyAt : undefined,
     autoDeleteInterval: typeof value.autoDeleteInterval === "number" ? value.autoDeleteInterval : undefined,
     autoStopInterval: typeof value.autoStopInterval === "number" ? value.autoStopInterval : undefined
@@ -56,18 +60,23 @@ export function localDaytonaWorkerClient({ origin, target }: { origin: string; t
 }
 
 /** Private ephemeral workers for a trusted lease authority. Keep the provider key off the guest. */
-export function daytonaWorkerClient({ apiKey, target, ttlMinutes, autoStopInterval }: DaytonaWorkerClientOptions) {
+export function daytonaWorkerClient({ apiKey, target, ttlMinutes, autoStopInterval, networkBlockAll }: DaytonaWorkerClientOptions) {
   if (!apiKey?.trim() || /\s/.test(apiKey) || !identifier(target)
     || !Number.isSafeInteger(ttlMinutes) || ttlMinutes < 1
     || !Number.isSafeInteger(autoStopInterval) || autoStopInterval < 1 || autoStopInterval > ttlMinutes) {
     throw new Error("Expected a Daytona key, target and positive time limits with idle stop no later than expiry.");
   }
-  return client("https://app.daytona.io/api", apiKey, target, { ttlMinutes, autoStopInterval });
+  if (networkBlockAll !== undefined && networkBlockAll !== true) {
+    throw new Error("Set networkBlockAll to true or omit it.");
+  }
+  return client("https://app.daytona.io/api", apiKey, target, {
+    ttlMinutes, autoStopInterval, ...(networkBlockAll && { networkBlockAll })
+  });
 }
 
 function client(apiUrl: string, apiKey: string, target: string,
-  lifetime?: Pick<DaytonaWorkerClientOptions, "ttlMinutes" | "autoStopInterval">) {
-  const timeoutMs = lifetime ? 15_000 : 5_000;
+  settings?: Pick<DaytonaWorkerClientOptions, "ttlMinutes" | "autoStopInterval" | "networkBlockAll">) {
+  const timeoutMs = settings ? 15_000 : 5_000;
   const sdk = new Daytona({ apiUrl, apiKey, target, useDeprecatedPolling: true, requestTimeoutMs: timeoutMs });
 
   // SDK 0.214.0 has no public transport hook. Constrain only this client's API
@@ -93,14 +102,19 @@ function client(apiUrl: string, apiKey: string, target: string,
     return reply;
   }
 
+  async function get(id: string): Promise<Worker | null> {
+    const reply = await resource("GET", id);
+    return reply === null ? null : worker(await reply.json(), id);
+  }
+
   return {
     async create(spec: Spec): Promise<Worker> {
       if (spec.target !== target) throw new Error("Daytona worker target changed.");
       if (!spec.name?.trim() || !spec.snapshot?.trim() || !labels(spec.labels)) throw new Error("Invalid Daytona worker request.");
       const sandbox = await sdk.create({
         name: spec.name, snapshot: spec.snapshot, labels: { ...spec.labels }, public: false,
-        ...(lifetime && { ...lifetime, ephemeral: true })
-      }, { timeout: lifetime ? 65 : 5 });
+        ...(settings && { ...settings, ephemeral: true })
+      }, { timeout: settings ? 65 : 5 });
       return worker(sandbox);
     },
     async list(match: Labels): Promise<Worker[]> {
@@ -110,13 +124,10 @@ function client(apiUrl: string, apiKey: string, target: string,
       }
       return result;
     },
-    async get(id: string): Promise<Worker | null> {
-      const reply = await resource("GET", id);
-      return reply === null ? null : worker(await reply.json(), id);
-    },
+    get,
     async delete(id: string): Promise<void> {
       await resource("DELETE", id);
-      if (!lifetime) return;
+      if (!settings) return;
       // Acknowledged deletes can briefly leave a renamed, unlabelled tombstone.
       // Never adopt that object or send another mutation. Only wait for exact-ID absence.
       const deadline = AbortSignal.timeout(timeoutMs);
@@ -131,7 +142,14 @@ function client(apiUrl: string, apiKey: string, target: string,
     },
     async sandbox(id: string, expectedSnapshot?: string) {
       if (!identifier(id)) throw new Error("Invalid Daytona sandbox ID.");
+      // Keep ownership reads available for cleanup even if policy cannot be confirmed.
+      if (settings?.networkBlockAll && (await get(id))?.networkBlockAll !== true) {
+        throw new Error("Daytona did not confirm the worker network block.");
+      }
       const handle = await sdk.get(id);
+      if (settings?.networkBlockAll && handle.networkBlockAll !== true) {
+        throw new Error("Daytona SDK handle did not confirm the worker network block.");
+      }
       if (handle.id !== id || handle.public !== false || handle.target !== target || handle.state !== "started"
         || (expectedSnapshot !== undefined && handle.snapshot !== expectedSnapshot)) {
         throw new Error("Daytona worker is unavailable or outside the requested scope.");

@@ -81,3 +81,37 @@ it("bounds observation when the provider never finishes deleting", async () => {
   expect(fetch.mock.calls.filter(([, opts]) => opts?.method === "DELETE")).toHaveLength(1);
   expect(fetch.mock.calls.filter(([, opts]) => opts?.method === "GET")).toHaveLength(20);
 });
+
+it("requests egress blocking and checks fresh state plus the SDK handle before attachment", async () => {
+  const confirmed = { ...record, networkBlockAll: true };
+  const create = vi.spyOn(Daytona.prototype, "create").mockResolvedValue(confirmed as unknown as Sandbox);
+  const get = vi.spyOn(Daytona.prototype, "get").mockResolvedValue(confirmed as unknown as Sandbox);
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json(confirmed));
+  vi.stubGlobal("fetch", fetch);
+  const client = daytonaWorkerClient({ ...config, networkBlockAll: true });
+  expect((await client.create(spec)).networkBlockAll).toBeUndefined();
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ networkBlockAll: true }), { timeout: 65 });
+  expect((await client.get(record.id))?.networkBlockAll).toBe(true);
+  await expect(client.sandbox(record.id, spec.snapshot)).resolves.toBe(confirmed);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenLastCalledWith(endpoint, expect.objectContaining({ method: "GET" }));
+  for (const networkBlockAll of [undefined, false]) {
+    get.mockResolvedValueOnce({ ...record, networkBlockAll } as unknown as Sandbox);
+    await expect(client.sandbox(record.id)).rejects.toThrow("network block");
+  }
+});
+
+it("refuses unconfirmed network settings without losing ownership information or blocking cleanup", async () => {
+  const get = vi.spyOn(Daytona.prototype, "get").mockRejectedValue(new Error("unexpected SDK attachment"));
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  vi.stubGlobal("fetch", fetch);
+  const client = daytonaWorkerClient({ ...config, networkBlockAll: true });
+  for (const networkBlockAll of [undefined, false, "true", 1]) {
+    fetch.mockImplementation(async () => Response.json({ ...record, networkBlockAll }));
+    await expect(client.get(record.id)).resolves.toMatchObject(record);
+    await expect(client.sandbox(record.id)).rejects.toThrow("network block");
+  }
+  expect(get).not.toHaveBeenCalled();
+  fetch.mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(missing());
+  await expect(client.delete(record.id)).resolves.toBeUndefined();
+});

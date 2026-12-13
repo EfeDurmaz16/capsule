@@ -124,6 +124,14 @@ to obtain the SDK handle for that running worker. This lookup checks the
 ID, target, snapshot and private status before returning the handle.
 Always release through the pool in a finally block.
 
+Set `networkBlockAll: true` to request blocked outbound traffic. Before
+returning a session handle, the client requires explicit confirmation on
+both a fresh sandbox ID read and the SDK handle. An absent or false flag
+prevents access but leaves ownership lookup and cleanup available. This
+checks provider configuration at attachment time. [Daytona's network
+limits](https://www.daytona.io/docs/en/network-limits/) depend on the
+organization tier and essential services may remain reachable.
+
 Keep the SQLite state path private and dedicated to one provider scope.
 A lease binds the owner, target, snapshot and time window. Only the first
 durable reservation can create a sandbox. A lost create reply requires one
