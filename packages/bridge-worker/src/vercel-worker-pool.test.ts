@@ -2,6 +2,8 @@ import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { CredentialProvider } from "./credentials.js";
+import { adaptiveWorkerPool } from "./adaptive.js";
 import { vercelWorkerPool } from "./vercel-worker-pool.js";
 
 const directories: string[] = [];
@@ -20,6 +22,7 @@ function fixture() {
   const directory = mkdtempSync(join(tmpdir(), "capsule-vercel-pool-"));
   directories.push(directory);
   const calls: string[] = [];
+  const authorizations: (string | null)[] = [];
   const requests: unknown[] = [];
   const sandboxes = new Map<string, { name: string; tags: Record<string, string>; timeout: number; persistent: boolean }>();
   const statePath = join(directory, "pool.sqlite");
@@ -31,13 +34,21 @@ function fixture() {
   let visible = true;
   let keepAfterDelete = false;
   let beforeCreate: (() => Promise<void>) | undefined;
+  let rejection: { method: "GET" | "POST" | "DELETE"; status: number } | undefined;
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
     expect(url.origin).toBe("https://api.vercel.com");
     expect(url.searchParams.get("teamId")).toBe("team_example");
-    expect(request.headers.get("authorization")).toBe("Bearer fixture-token");
+    authorizations.push(request.headers.get("authorization"));
+    expect(request.redirect).toBe("error");
+    expect(request.credentials).toBe("omit");
     calls.push(request.method);
+    if (rejection?.method === request.method) {
+      const { status } = rejection;
+      rejection = undefined;
+      return new Response(null, { status });
+    }
     let sandbox = sandboxes.get(url.pathname.split("/").at(-1)!);
     if (request.method === "POST") {
       expect(url.pathname).toBe("/v3/sandboxes");
@@ -84,20 +95,24 @@ function fixture() {
       routes: []
     });
   };
-  const pool = (owner = "fabric-test", token = "fixture-token", account = "team_example", project = "prj_example") =>
+  const pool = (owner = "fabric-test", token: string | CredentialProvider<string> = "fixture-token", account = "team_example", project = "prj_example") =>
     vercelWorkerPool({
       binding: { account, project },
       owner,
-      token,
+      ...(typeof token === "string" ? { token } : { credentialProvider: token }),
       statePath,
       fetch,
       now: () => time
     });
   return {
     calls,
+    authorizations,
     statePath,
     requests,
     pool,
+    denyNext(method: "GET" | "POST" | "DELETE", status: number) {
+      rejection = { method, status };
+    },
     loseCreate() {
       loseCreate = true;
     },
@@ -135,6 +150,7 @@ describe("Vercel worker lease with the real SDK transport", () => {
     f.setTime(initial + 1_000);
     await expect(f.pool().provision(workerRequest)).rejects.toThrow("create reply lost");
 
+    expect(f.authorizations).toEqual(["Bearer fixture-token"]);
     f.setVisible(false);
     const pending = await f.pool().reconcile(workerRequest);
     expect(pending).toMatchObject({ status: "pending", expiresAtMs: initial + 60_000 });
@@ -335,5 +351,168 @@ describe("Vercel worker sweep after a controller restart", () => {
     expect(await f.pool().sweep({ apply: true })).toEqual({ entries: [] });
     expect(f.calls).toEqual(["POST", "GET"]);
     expect(await f.pool().reconcile(workerRequest)).toEqual({ status: "absent" });
+  });
+});
+
+describe("Vercel worker renewable credentials", () => {
+  const tenant = "fabric-test";
+  const options = { tenant, image: "test/image:v1", maxWorkers: 1, ttlMs: 60_000, windowMs: 1000, idleMs: 50 };
+
+  it.each([401, 403])("retires only the denied create key and releases its adaptive slot after HTTP %i", async (status) => {
+    const f = fixture();
+    f.denyNext("POST", status);
+    await expect(f.pool().provision(workerRequest)).rejects.toMatchObject({ response: { status } });
+    const offline = f.pool(tenant, {
+      get: async () => {
+        throw new Error("issuer offline");
+      }
+    });
+    const expected = { status: "absent", reason: "never_started" };
+    expect(await offline.observe("work-1")).toEqual(expected);
+    expect(await offline.reconcile(workerRequest)).toEqual(expected);
+    expect(await offline.release("work-1")).toEqual(expected);
+    await expect(f.pool().provision(workerRequest)).rejects.toThrow("draining");
+    expect((await f.pool().sweep()).entries).toEqual([]);
+    expect(f.calls).toEqual(["POST"]);
+
+    f.denyNext("POST", status);
+    expect(await f.pool().reconcile({ ...workerRequest, sandbox: { idempotencyKey: "work-2" } })).toEqual(expected);
+
+    const workers = adaptiveWorkerPool(f.pool(tenant, { get: async () => "fixture" }), { ...options, now: () => initial });
+    f.denyNext("POST", status);
+    expect(await workers.acquire({ tenant, execution: "first" })).toEqual({ status: "pending" });
+    expect(workers.snapshot()).toMatchObject({ total: 0 });
+    const next = await workers.acquire({ tenant, execution: "second" });
+    if (next.status !== "ready") throw new Error("Denied create held capacity.");
+    expect(f.calls).toEqual(["POST", "POST", "POST", "POST", "GET"]);
+    expect(await next.release()).toBe("absent");
+  });
+
+  it("keeps an ambiguous claim through denied observations, a missing read and a denied delete", async () => {
+    const f = fixture();
+    f.loseCreate();
+    await expect(f.pool().reconcile(workerRequest)).rejects.toThrow("create reply lost");
+    f.denyNext("GET", 403);
+    await expect(f.pool().reconcile(workerRequest)).rejects.toMatchObject({ response: { status: 403 } });
+    f.setVisible(false);
+    expect(await f.pool().reconcile(workerRequest)).toMatchObject({ status: "pending" });
+    f.setVisible(true);
+    f.denyNext("DELETE", 401);
+    await expect(f.pool().release("work-1")).rejects.toMatchObject({ response: { status: 401 } });
+    expect((await f.pool().sweep()).entries).toHaveLength(1);
+    expect(await f.pool().release("work-1")).toEqual({ status: "absent" });
+    expect(f.calls).toEqual(["POST", "GET", "GET", "GET", "DELETE", "GET", "DELETE", "GET"]);
+  });
+
+  it("does not clear a claim on an error with a status field or a denied first read", async () => {
+    const lost = fixture();
+    lost.beforeCreate(async () => {
+      throw Object.assign(new Error("transport failed"), { response: { status: 401 } });
+    });
+    await expect(lost.pool().reconcile(workerRequest)).rejects.toThrow("transport failed");
+    expect(await lost.pool().reconcile(workerRequest)).toMatchObject({ status: "pending" });
+    expect(lost.calls).toEqual(["POST", "GET"]);
+
+    const accepted = fixture();
+    accepted.denyNext("GET", 403);
+    await expect(accepted.pool().reconcile(workerRequest)).rejects.toMatchObject({ response: { status: 403 } });
+    expect(await accepted.pool().reconcile(workerRequest)).toMatchObject({ status: "observed" });
+    expect(accepted.calls).toEqual(["POST", "GET", "GET"]);
+  });
+
+  it("reclaims the only adaptive slot after a failed first exchange with no lease", async () => {
+    const f = fixture();
+    let time = initial;
+    let attempt = 0;
+    const pool = f.pool(tenant, { get: async () => (++attempt === 1 ? "" : "bearer") });
+    const workers = adaptiveWorkerPool(pool, { ...options, now: () => time });
+    expect(await workers.acquire({ tenant, execution: "first" })).toEqual({ status: "pending" });
+    expect(f.calls).toEqual([]);
+    time += options.idleMs;
+    f.setTime(time);
+    expect(await workers.reconcile()).toMatchObject({ total: 0, failures: 1 });
+    const lease = await workers.acquire({ tenant, execution: "second" });
+    if (lease.status !== "ready") throw new Error("Failed to reclaim the unadmitted slot.");
+    expect(await lease.release()).toBe("absent");
+    expect(await workers.close()).toMatchObject({ total: 0 });
+    expect(f.calls).toEqual(["POST", "GET", "GET", "DELETE", "GET"]);
+  });
+
+  it("never holds a slot when the first exchange outlives its admission window", async () => {
+    const f = fixture();
+    let time = initial;
+    const pool = f.pool(tenant, {
+      async get() {
+        time = initial + options.ttlMs;
+        f.setTime(time);
+        return "bearer";
+      }
+    });
+    const workers = adaptiveWorkerPool(pool, { ...options, now: () => time });
+    expect(await workers.acquire({ tenant, execution: "first" })).toEqual({ status: "pending" });
+    expect(f.calls).toEqual([]);
+    expect(await workers.close()).toMatchObject({ total: 0, failures: 1 });
+  });
+
+  it("retains an ambiguous adaptive submission through failed credential renewal", async () => {
+    const f = fixture();
+    f.loseCreate();
+    let attempt = 0;
+    const pool = f.pool(tenant, { get: async () => (++attempt === 2 ? "" : "bearer") });
+    const workers = adaptiveWorkerPool(pool, { ...options, now: () => initial });
+    const first = { tenant, execution: "first" };
+    expect(await workers.acquire(first)).toEqual({ status: "pending" });
+    expect(await workers.acquire(first)).toEqual({ status: "pending" });
+    expect(await workers.acquire({ tenant, execution: "second" })).toEqual({ status: "busy" });
+    expect(f.calls).toEqual(["POST"]);
+    const lease = await workers.acquire(first);
+    if (lease.status !== "ready") throw new Error("Failed to recover the original lease.");
+    expect(await lease.release()).toBe("absent");
+    expect(await workers.close()).toMatchObject({ total: 0, failures: 2 });
+    expect(f.calls).toEqual(["POST", "GET", "GET", "DELETE", "GET"]);
+  });
+
+  it("refreshes even between ownership check and delete, and never persists a bearer", async () => {
+    const f = fixture();
+    let next = 0;
+    const pool = f.pool(undefined, { get: async () => `lease-secret-${++next}` });
+    await pool.provision(workerRequest);
+    await pool.observe("work-1");
+    await pool.reconcile(workerRequest);
+    f.setTime(initial + workerRequest.ttlMs);
+    await pool.sweep();
+    expect(next).toBe(4);
+    expect((await pool.sweep({ apply: true })).entries).toMatchObject([{ status: "absent" }]);
+    expect(f.calls).toEqual(["POST", "GET", "GET", "GET", "GET", "DELETE", "GET"]);
+    expect(f.authorizations).toEqual(f.calls.map((_, i) => `Bearer lease-secret-${i + 1}`));
+    expect(readFileSync(f.statePath).includes("lease-secret")).toBe(false);
+    expect(JSON.stringify(f.requests)).not.toContain("lease-secret");
+  });
+
+  it("keeps preflight failure retryable, fails closed on renewal during drain and recovers by sweep", async () => {
+    const f = fixture();
+    let attempt = 0;
+    const pool = f.pool(undefined, {
+      async get() {
+        if ([1, 5].includes(++attempt)) throw new Error("leaked-issuer-secret");
+        return "good-bearer";
+      }
+    });
+    await expect(pool.provision(workerRequest)).rejects.toThrow(/^Vercel credential unavailable\.$/);
+    expect(f.calls).toEqual([]);
+    await expect(pool.provision(workerRequest)).resolves.toMatchObject({ status: "observed" });
+    await expect(pool.release("work-1")).rejects.toThrow(/^Vercel credential unavailable\.$/);
+    expect(f.calls).toEqual(["POST", "GET", "GET"]);
+    expect((await pool.sweep({ apply: true })).entries).toMatchObject([{ status: "absent" }]);
+    expect(f.calls).toEqual(["POST", "GET", "GET", "GET", "DELETE", "GET"]);
+  });
+
+  it("does not replay creation when the first observation cannot renew", async () => {
+    const f = fixture();
+    let attempt = 0;
+    const pool = f.pool(undefined, { get: async () => (++attempt === 2 ? "" : "bearer") });
+    await expect(pool.provision(workerRequest)).rejects.toThrow("credential unavailable");
+    await expect(pool.reconcile(workerRequest)).resolves.toMatchObject({ status: "observed" });
+    expect(f.calls).toEqual(["POST", "GET"]);
   });
 });

@@ -1,11 +1,14 @@
-import type { WorkerTrace } from "./trace.js";
-import { readFileSync } from "node:fs";
+import { constants, readFileSync } from "node:fs";
+import { open } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import { JsonlReceiptStore } from "@capsule-sdk/store-jsonl";
 import { ConfigError, parseWorkerConfig, type WorkerConfig } from "./config.js";
+import { createVercelOidcProvider } from "./credentials.js";
 import { dockerDriver } from "./docker.js";
 import type { BridgeDriver } from "./driver.js";
 import { fixtureDriver, fixtureProviderFromConfig } from "./fixture.js";
 import { profiles } from "./profiles.js";
+import type { WorkerTrace } from "./trace.js";
 import { vercelDriver } from "./vercel.js";
 import { WorkerSession } from "./session.js";
 
@@ -17,6 +20,23 @@ export interface StdioWorkerOptions {
   receiptsPath?: string;
   /** Docker context to send every command to, when no binding is configured. */
   engine?: string;
+}
+
+// Open again on renewal so the issuer can rotate the assertion by atomic rename.
+async function readSubjectToken(path: string): Promise<string> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0 || stat.size < 1 || stat.size > 64 * 1024) {
+      throw new Error("Invalid Vercel subject token file.");
+    }
+    // Bound the actual read even if a writer grows the file after stat.
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(stat.size + 1));
+    if (bytesRead !== stat.size) throw new Error("Vercel subject token file changed during read.");
+    return buffer.toString("utf8", 0, bytesRead).trim();
+  } finally {
+    await file.close();
+  }
 }
 
 /** Builds the driver a worker process serves. Throws ConfigError before any frame is read. */
@@ -40,15 +60,27 @@ export function buildDriver(options: StdioWorkerOptions): { driver: BridgeDriver
     if (options.engine) throw new ConfigError("--engine is for docker");
     if (options.receiptsPath) throw new ConfigError("--receipts is for docker");
     if (!config.binding) throw new ConfigError("vercel requires a binding with account (team ID) and project (project ID)");
+    const binding = { account: config.binding.account!, project: config.binding.project! };
+    // External OIDC issuer rotates the subject token file. Explicit configuration
+    // is exclusive, including when the file or the exchange is unavailable.
+    const path = process.env.CAPSULE_VERCEL_OIDC_TOKEN_FILE;
+    const policyId = process.env.CAPSULE_VERCEL_OIDC_POLICY_ID;
+    if (path !== undefined || policyId !== undefined) {
+      if (!path || !isAbsolute(path) || !constants.O_NOFOLLOW || !process.getuid) throw new ConfigError("invalid Vercel OIDC token file");
+      try {
+        const credentialProvider = createVercelOidcProvider({
+          teamId: binding.account,
+          subjectToken: () => readSubjectToken(path),
+          ...(policyId === undefined ? {} : { policyId })
+        });
+        return { config, driver: vercelDriver({ binding, credentialProvider }) };
+      } catch {
+        throw new ConfigError("invalid Vercel OIDC configuration");
+      }
+    }
     const token = process.env.VERCEL_OIDC_TOKEN ?? process.env.VERCEL_TOKEN;
-    if (!token) throw new ConfigError("set VERCEL_OIDC_TOKEN or VERCEL_TOKEN for the worker");
-    return {
-      config,
-      driver: vercelDriver({
-        binding: { account: config.binding.account!, project: config.binding.project! },
-        token
-      })
-    };
+    if (!token?.trim()) throw new ConfigError("set CAPSULE_VERCEL_OIDC_TOKEN_FILE, VERCEL_OIDC_TOKEN or VERCEL_TOKEN for the worker");
+    return { config, driver: vercelDriver({ binding, token }) };
   }
   const allowedSecrets = new Set(config.policy.secrets?.allowed ?? []);
   const binding = config.binding ?? (options.engine ? { engine: options.engine } : undefined);

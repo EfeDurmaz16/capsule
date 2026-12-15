@@ -95,7 +95,8 @@ const packedSizeBudgetBytes = {
   "@capsule-sdk/neon": 9 * kib,
   "@capsule-sdk/vercel": 13 * kib,
   "@capsule-sdk/ai": 7 * kib,
-  "@capsule-sdk/bridge-worker": 48 * kib,
+  // Worker credentials, drives and capacity control measured 56581 bytes on hosted Node 22/24 (428047a).
+  "@capsule-sdk/bridge-worker": 56 * kib,
   "@capsule-sdk/cli": 46 * kib,
   "@capsule-sdk/core": 64 * kib,
   "@capsule-sdk/presets": 7 * kib,
@@ -424,7 +425,14 @@ function smokePackedVercelWorkerLease(fixtureDir) {
     verifier,
     `
 import { rejects } from "node:assert/strict";
-import { vercelWorkerPool } from "@capsule-sdk/bridge-worker";
+import { strict as assert } from "node:assert";
+import { adaptiveWorkerPool, createAwsWebIdentityProvider, createAzureFederatedIdentityProvider,
+  createGcpWorkloadIdentityProvider, createVercelOidcProvider, localDrives, vercelConnector,
+  vercelDrives, vercelWorkerPool } from "@capsule-sdk/bridge-worker";
+for (const entry of [adaptiveWorkerPool, createAwsWebIdentityProvider, createAzureFederatedIdentityProvider,
+  createGcpWorkloadIdentityProvider, createVercelOidcProvider, localDrives, vercelConnector, vercelDrives]) {
+  assert.equal(typeof entry, "function");
+}
 const pool = vercelWorkerPool({
   binding: { account: "fixture-team", project: "fixture-project" },
   token: "unused",

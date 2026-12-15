@@ -37,6 +37,7 @@ Capsule supports Docker, E2B, Daytona, Modal, Cloud Run, Cloudflare, Vercel, Neo
 
 - [Prepare Docker workers ahead of demand](docs/docker-warm-pool.md)
 - [Run a Capsule worker for Fabric](docs/bridge-protocol.md)
+- [Use renewable credentials, clone a drive and manage spare workers](docs/fluid-sprint.md)
 - [Resume a Cloud Run or ECS deployment](examples/dual-deploy/README.md)
 - [Create a preview environment](docs/preview-environments.md)
 
