@@ -71,6 +71,7 @@ Use the same team and project when consuming the plan. Keep its region and empty
 
 - Preserve the journal across restarts. The trusted controller chooses the owner and scope. A caller-supplied owner string is not authentication.
 - Repeating a successful create or fork with the same key and source returns the recorded ID. A deleted key stays retired. The next mount checks the backing resource again.
+- If credential renewal fails before the creation or fork request reaches the transport, retry with the same key after restoring access.
 - An ambiguous creation leaves a pending record and reports its generated name. Inspect that name in the original scope before manual recovery. The controller refuses to adopt a resource by name or to replay an uncertain mutation. Retry an unconfirmed delete to observe the current identity first.
 - A controller crash leaves active leases blocked. Verify that all workers stopped before operator reconciliation. Do not share the root with untrusted processes or grant other principals control over the same drive names. The Vercel SDK resolves mounts and fork sources by name.
 - The offline suite exercises actual SDK serialization against an injected HTTP transport. It does not measure provider performance or establish live mount behavior.

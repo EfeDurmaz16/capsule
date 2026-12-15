@@ -145,6 +145,33 @@ function fixture() {
 }
 
 describe("Vercel SDK drive transport", () => {
+  it("can retry a fork when renewal failed before dispatch, but never after a lost reply", async () => {
+    const { options, calls, fail } = fixture();
+    let rejectFork = true;
+    const drives = vercelDrives({
+      ...options,
+      token: undefined,
+      credentialProvider: {
+        async get() {
+          // Base GET/POST, child GET, parent GET, then renewal for the fork.
+          if (rejectFork && calls.length === 4) throw new Error("issuer offline");
+          return "fake-secret";
+        }
+      }
+    });
+    const parent = await drives.create("base");
+    await expect(drives.fork(parent, "child")).rejects.toThrow("Vercel drive request failed");
+    expect(calls).toEqual(["GET", "POST", "GET", "GET"]);
+    rejectFork = false;
+    const child = await drives.fork(parent, "child");
+    expect(await drives.fork(parent, "child")).toBe(child);
+    expect(calls.slice(4)).toEqual(["GET", "GET", "POST"]);
+    fail("lost");
+    await expect(drives.fork(parent, "other")).rejects.toThrow("unresolved");
+    await expect(drives.fork(parent, "other")).rejects.toThrow("unresolved");
+    expect(calls.slice(7)).toEqual(["GET", "GET", "POST"]);
+  });
+
   it("returns same-region sandbox options without credentials and deletes only the claimed immutable ID", async () => {
     const { drives, calls, records, options } = fixture();
     const id = await drives.create("base");

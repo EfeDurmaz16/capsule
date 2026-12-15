@@ -18,10 +18,23 @@ export function vercelDrives(options: VercelDriveOptions): WorkerDrives<VercelDr
     statePath
   } = options;
   if (!/^[a-z]{3}[0-9]+$/.test(region)) throw new Error("Invalid drive region.");
-  const connect = vercelConnector(options);
+  const transport = options.fetch ?? globalThis.fetch;
+  const scoped = { ...options, binding: { account, project } };
+  const connect = vercelConnector(scoped);
 
-  async function connection() {
-    const auth = await connect();
+  async function connection(submitted?: () => void) {
+    // The parent GET and the fork POST share a handle. The second bearer may
+    // fail to renew. Mark submission only after the connector cleared dispatch.
+    const open = submitted
+      ? vercelConnector({
+          ...scoped,
+          fetch(input, init) {
+            if (init?.method === "POST") submitted();
+            return transport(input, init);
+          }
+        })
+      : connect;
+    const auth = await open();
     const fetch: typeof globalThis.fetch = async (input, init) => {
       try {
         const response = await auth.fetch(input, init);
@@ -41,9 +54,9 @@ export function vercelDrives(options: VercelDriveOptions): WorkerDrives<VercelDr
     return { ...auth, fetch };
   }
 
-  async function find(name: string) {
+  async function find(name: string, submitted?: () => void) {
     try {
-      return await Drive.get({ ...(await connection()), name });
+      return await Drive.get({ ...(await connection(submitted)), name });
     } catch (error) {
       if (error instanceof DriveAPIError && error.response.status === 404) return;
       throw new Error("Cannot verify Vercel drive ownership.");
@@ -56,8 +69,8 @@ export function vercelDrives(options: VercelDriveOptions): WorkerDrives<VercelDr
     }
   }
 
-  async function owned(claim: DriveClaim) {
-    const drive = await find(claim.id);
+  async function owned(claim: DriveClaim, submitted?: () => void) {
+    const drive = await find(claim.id, submitted);
     if (!drive) return;
     verify(drive, claim.id);
     if (drive.driveId !== claim.identity) throw new Error("Vercel drive identity changed.");
@@ -68,11 +81,9 @@ export function vercelDrives(options: VercelDriveOptions): WorkerDrives<VercelDr
   return driveStore<VercelDriveMount>(statePath, ["vercel", account, project, region, owner], {
     async provision(id, source, submitted) {
       if (await find(id)) throw new Error("Refusing to adopt an existing Vercel drive.");
-      const parent = source && (await owned(source));
+      const parent = source && (await owned(source, submitted));
       if (source && !parent) throw new Error("Vercel drive missing.");
-      const auth = parent ? undefined : await connection();
-      submitted();
-      const drive = parent ? await parent.fork({ name: id }) : await Drive.getOrCreate({ ...auth, name: id, region });
+      const drive = parent ? await parent.fork({ name: id }) : await Drive.getOrCreate({ ...(await connection(submitted)), name: id, region });
       verify(drive, id);
       if (drive.parentDriveId !== parent?.driveId || drive.driveId === parent?.driveId) throw new Error("Invalid Vercel drive lineage.");
       return drive.driveId;
