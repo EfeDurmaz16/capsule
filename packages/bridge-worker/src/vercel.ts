@@ -12,16 +12,20 @@ import {
   type Sandbox
 } from "@capsule-sdk/core";
 import { parseVercelNetwork } from "./config.js";
+import type { CredentialProvider } from "./credentials.js";
 import type { BridgeDriver } from "./driver.js";
 import { wallClock } from "./observe.js";
 import { vercelProfile } from "./profiles.js";
 import { Refusal } from "./validate.js";
 
-export interface VercelDriverOptions {
+export type VercelAuth = { token: string; credentialProvider?: never } | { credentialProvider: CredentialProvider<string>; token?: never };
+
+export type VercelDriverOptions = VercelAuth & {
   binding: { account: string; project: string };
-  token: string;
+  /** Trusted transport. Receives the bearer for Sandbox or Drive API requests. */
+  fetch?: typeof globalThis.fetch;
   sdk?: Pick<typeof VercelSandbox, "create" | "get">;
-}
+};
 
 const capabilities = {
   sandbox: { networkPolicy: "native", create: "native", exec: "native", fileRead: "native", fileWrite: "native", fileList: "native", destroy: "native" }
@@ -55,7 +59,108 @@ export interface VercelConnection {
   teamId: string;
   projectId: string;
   token: string;
-  fetch?: typeof globalThis.fetch;
+  fetch: typeof globalThis.fetch;
+}
+
+function scopeError() {
+  return new DOMException("Vercel worker transport scope changed.", "AbortError");
+}
+
+// JWT hints can only narrow authority. Vercel verifies the bearer on every request.
+function assertTokenScope(token: string, teamId: string, projectId: string) {
+  const parts = token.split(".");
+  if (parts.length !== 3) return;
+  let claims: { owner_id?: unknown; project_id?: unknown };
+  try {
+    claims = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+  } catch {
+    return; // Opaque access token.
+  }
+  if ((claims?.owner_id !== undefined && claims.owner_id !== teamId) || (claims?.project_id !== undefined && claims.project_id !== projectId)) {
+    throw scopeError();
+  }
+}
+
+/**
+ * Call the returned function immediately before SDK create/get and pass the
+ * entire result, including fetch. A failed preflight leaves a create unclaimed.
+ * Each later request through that SDK handle checks the provider again.
+ */
+export function vercelConnector(options: VercelDriverOptions) {
+  const { account: teamId, project: projectId } = options.binding;
+  const { credentialProvider, token, fetch: transport = globalThis.fetch } = options;
+  const valid = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9._~+/-]+=*$/.test(value);
+  if (
+    !teamId?.trim() ||
+    !projectId?.trim() ||
+    (credentialProvider === undefined ? !valid(token) : token !== undefined || typeof credentialProvider?.get !== "function")
+  ) {
+    throw new Error("Vercel requires an explicit team, project and exactly one credential source.");
+  }
+  async function resolveToken() {
+    let value: unknown;
+    try {
+      value = credentialProvider ? await credentialProvider.get() : token;
+    } catch {
+      // AbortError also prevents SDK retries with a stale token.
+      throw new DOMException("Vercel credential unavailable.", "AbortError");
+    }
+    if (!valid(value)) throw new DOMException("Vercel credential unavailable.", "AbortError");
+    assertTokenScope(value, teamId, projectId);
+    return value;
+  }
+  return async (): Promise<VercelConnection> => {
+    let first: string | undefined = await resolveToken();
+    const scopedFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      // Session operations use the ID returned by a project-scoped create or get.
+      const session = url.pathname.startsWith("/v2/sandboxes/sessions/");
+      const create = init?.method === "POST" && (url.pathname === "/v3/sandboxes" || /^\/v1\/drives\/[^/]+$/.test(url.pathname));
+      const requestProject = create
+        ? typeof init.body === "string" && (JSON.parse(init.body) as { projectId?: unknown }).projectId
+        : url.searchParams.get("projectId");
+      if (
+        url.origin !== "https://api.vercel.com" ||
+        !/^\/(?:v[23]\/sandboxes|v1\/drives)(?:\/|$)/.test(url.pathname) ||
+        url.searchParams.getAll("teamId").length !== 1 ||
+        url.searchParams.get("teamId") !== teamId ||
+        url.searchParams.getAll("projectId").some((id) => id !== projectId) ||
+        (requestProject !== projectId && !(session && requestProject === null))
+      )
+        throw scopeError();
+      const bearer = first ?? (await resolveToken());
+      first = undefined;
+      init?.signal?.throwIfAborted();
+      const headers = new Headers(init?.headers);
+      headers.set("Authorization", `Bearer ${bearer}`);
+      // SDK 4.1 retries detached starts on transport errors, 429 and 5xx. A
+      // command may already be running, so abort retries before returning control.
+      const startsCommand = init?.method === "POST" && /^\/v2\/sandboxes\/sessions\/[^/]+\/cmd$/.test(url.pathname);
+      let response: Response;
+      try {
+        response = await transport(input, { ...init, headers, credentials: "omit", redirect: "error" });
+      } catch (error) {
+        if (startsCommand) throw new DOMException("Vercel command start outcome unknown.", "AbortError");
+        if (!credentialProvider) throw error;
+        throw new DOMException("Vercel request failed. Verify the operation by observation.", "AbortError");
+      }
+      if (startsCommand && (response.status === 429 || response.status >= 500)) {
+        void response.body?.cancel().catch(() => {});
+        throw new DOMException("Vercel command start outcome unknown.", "AbortError");
+      }
+      // APIError retains raw response bodies. Do not propagate echoed credentials.
+      if (!response.ok && credentialProvider) {
+        void response.body?.cancel().catch(() => {});
+        const retry = response.headers.get("retry-after");
+        const validRetry = retry && (/^\d+$/.test(retry) || new Date(retry).toUTCString() === retry);
+        return new Response(null, { status: response.status, headers: validRetry ? { "retry-after": retry } : {} });
+      }
+      return response;
+    };
+    // SDK 4.1 auto-refreshes explicit JWTs from ambient OIDC. Only the scoped
+    // transport may choose a bearer, even on an already attached session.
+    return { teamId, projectId, token: credentialProvider || first.includes(".") ? "capsule-scoped" : first, fetch: scopedFetch };
+  };
 }
 
 export async function getVercelSandbox(
@@ -73,10 +178,9 @@ export async function getVercelSandbox(
 
 export function vercelDriver(options: VercelDriverOptions): BridgeDriver {
   const sdk = options.sdk ?? VercelSandbox;
-  const { account: teamId, project: projectId } = options.binding;
-  const credentials = { teamId, projectId, token: options.token };
-
-  const get = (name: string) => getVercelSandbox(sdk, credentials, name);
+  const binding = { ...options.binding };
+  const connect = vercelConnector(options);
+  const get = async (name: string) => getVercelSandbox(sdk, await connect(), name);
 
   const adapter: BridgeDriver["adapter"] = (hooks): CapsuleAdapter => {
     const wrap = (sandbox: VercelSandbox, policy: CapsulePolicy): Sandbox => ({
@@ -150,7 +254,7 @@ export function vercelDriver(options: VercelDriverOptions): BridgeDriver {
       sandbox: {
         async create(spec, context) {
           const sandbox = await sdk.create({
-            ...credentials,
+            ...(await connect()),
             name: nameFor(hooks.operation.key),
             persistent: false,
             networkPolicy: firewall(context.policy),
@@ -174,7 +278,7 @@ export function vercelDriver(options: VercelDriverOptions): BridgeDriver {
   return {
     profile: vercelProfile,
     clock: wallClock,
-    binding: async () => ({ ...options.binding }),
+    binding: async () => ({ ...binding }),
     adapter,
     admit(request) {
       if (request.action === "sandbox.create" && Object.keys(request.params.labels).length > 0) {

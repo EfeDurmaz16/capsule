@@ -2,21 +2,20 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { Sandbox } from "@vercel/sandbox";
-import { getVercelSandbox, isVercelSandboxMissing, type VercelConnection } from "./vercel.js";
+import { getVercelSandbox, isVercelSandboxMissing, vercelConnector, type VercelAuth, type VercelConnection } from "./vercel.js";
 import { createDeadlineMs, deferCreates, finishCreate, reserveCreate } from "./vercel-create-gate.js";
 
 const leaseTag = "capsule.worker-lease";
 const maxTtlMs = 45 * 60_000;
 
-export interface VercelWorkerPoolOptions {
+export type VercelWorkerPoolOptions = VercelAuth & {
   binding: { account: string; project: string };
-  token: string;
   owner: string;
   statePath: string;
   /** Override transport for a compatible test endpoint. */
   fetch?: typeof globalThis.fetch;
   now?: () => number;
-}
+};
 
 export interface VercelWorkerRequest {
   sandbox: { idempotencyKey: string; image?: string };
@@ -26,6 +25,9 @@ export interface VercelWorkerRequest {
 
 export type VercelWorkerObservation =
   { status: "observed"; id: string; expiresAtMs: number } | { status: "pending"; id: string; expiresAtMs: number } | { status: "absent" };
+
+/** No prior claim for this key and the request was refused before admission. */
+export class VercelWorkerPreflightRefused extends DOMException {}
 
 type SweepEntry = {
   id: string;
@@ -47,8 +49,9 @@ interface Lease {
 /** Control one project-scoped pool of expendable named sandboxes. Retain the state file across restarts. */
 export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
   const { account, project } = options.binding;
-  const { token, owner, statePath, fetch } = options;
-  if (![account, project, token, owner, statePath].every((value) => value.trim()) || statePath === ":memory:" || statePath.startsWith("file:")) {
+  const { owner, statePath } = options;
+  const connect = vercelConnector(options);
+  if (![owner, statePath].every((value) => value.trim()) || statePath === ":memory:" || statePath.startsWith("file:")) {
     throw new Error("Vercel worker provisioning requires explicit credentials, an owner and a durable state path.");
   }
 
@@ -57,22 +60,9 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
     .update(JSON.stringify([account, project, owner]))
     .digest("hex");
   const now = options.now ?? Date.now;
-  const transport = fetch ?? globalThis.fetch;
-  const scopedFetch: typeof globalThis.fetch = (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : input);
-    // The SDK can derive the team from a JWT. Check the actual transport scope.
-    const requestProject =
-      init?.method === "POST" && typeof init.body === "string"
-        ? (JSON.parse(init.body) as { projectId?: unknown }).projectId
-        : url.searchParams.get("projectId");
-    if (url.origin !== "https://api.vercel.com" || url.searchParams.get("teamId") !== account || requestProject !== project) {
-      throw new DOMException("Vercel worker transport scope changed.", "AbortError");
-    }
-    return transport(input, { ...init, redirect: "error" });
-  };
-  const connection: VercelConnection = { teamId: account, projectId: project, token, fetch: scopedFetch };
 
-  function mutation() {
+  function mutation(connection: VercelConnection) {
+    const scopedFetch = connection.fetch;
     const controller = new AbortController();
     const once: typeof globalThis.fetch = async (input, init) => {
       if (init?.method !== "POST" && init?.method !== "DELETE") return scopedFetch(input, init);
@@ -155,8 +145,8 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
     };
   }
 
-  async function lookup(lease: Lease, credentials = connection) {
-    const sandbox = await getVercelSandbox(Sandbox, credentials, lease.name);
+  async function lookup(lease: Lease, credentials?: VercelConnection) {
+    const sandbox = await getVercelSandbox(Sandbox, credentials ?? (await connect()), lease.name);
     if (sandbox && (sandbox.name !== lease.name || sandbox.persistent || sandbox.tags?.[leaseTag] !== lease.claim)) {
       throw new Error("Vercel worker ownership does not match the recorded lease.");
     }
@@ -192,8 +182,19 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
 
   async function provision(request: VercelWorkerRequest): Promise<VercelWorkerObservation> {
     const { name, config, expiresAtMs } = fixedRequest(request);
+    // A failed exchange must not consume this key's only permitted create.
+    const connection = await connect().catch(async (error: unknown) => {
+      // A renewal failure on a retry does not disprove a previous submission.
+      // Check the durable claim, never infer absence from the credential error itself.
+      if (!(error instanceof DOMException) || (await transaction((db) => !!findLease(db, name)))) throw error;
+      throw new VercelWorkerPreflightRefused(error.message, error.name);
+    });
     const { lease, send, deferred, admittedAt } = await transaction((db) => {
-      if (now() >= expiresAtMs) throw new Error("Vercel worker request has expired.");
+      if (now() >= expiresAtMs) {
+        const message = "Vercel worker request has expired.";
+        if (!findLease(db, name)) throw new VercelWorkerPreflightRefused(message, "AbortError");
+        throw new Error(message);
+      }
       db.prepare("INSERT INTO capsule_vercel_worker_v1 (name, claim, config, expiresAtMs) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO NOTHING").run(
         name,
         randomUUID(),
@@ -220,7 +221,7 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
         const timeout = expiresAtMs - dispatchAt;
         const remaining = Math.min(timeout, admittedAt + createDeadlineMs - dispatchAt);
         if (remaining <= 0) throw new Error("Vercel worker request expired before dispatch.");
-        const { credentials, signal } = mutation();
+        const { credentials, signal } = mutation(connection);
         await Sandbox.create({
           ...credentials,
           signal: AbortSignal.any([signal, AbortSignal.timeout(remaining)]),
@@ -235,7 +236,7 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
         await transaction((db) => finishCreate(db, account, lease.claim));
       }
     }
-    return noteObservation(lease, await lookup(lease));
+    return noteObservation(lease, await lookup(lease, connection));
   }
 
   async function release(key: string): Promise<VercelWorkerObservation> {
@@ -254,7 +255,7 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
     });
     if (!lease) return { status: "absent" };
     if (!lease.sent) return noteObservation(lease, undefined);
-    const { credentials, signal } = mutation();
+    const { credentials, signal } = mutation(await connect());
     const sandbox = await lookup(lease, credentials);
     if (!sandbox) return noteObservation(lease, sandbox);
     await noteObservation(lease, sandbox);
@@ -321,7 +322,10 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
       const fixed = fixedRequest(request);
       const current = await transaction((db) => findLease(db, fixed.name));
       if (current && current.config !== fixed.config) throw new Error("Vercel worker request changed under the same key.");
-      if (current?.draining || now() >= fixed.expiresAtMs) return release(request.sandbox.idempotencyKey);
+      if (current?.draining || now() >= fixed.expiresAtMs) {
+        if (!current) throw new VercelWorkerPreflightRefused("Vercel worker request has expired.", "AbortError");
+        return release(request.sandbox.idempotencyKey);
+      }
       return provision(request);
     }
   };
