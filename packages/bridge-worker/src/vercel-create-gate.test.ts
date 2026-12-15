@@ -56,7 +56,7 @@ describe("Vercel create admission with the real SDK", () => {
     expect(await second.provision(request("0"))).toMatchObject({ status: "pending" });
     expect(f.calls).toEqual(["POST"]);
     await expect(f.pool(limited, "team_b").provision(request("another"))).rejects.toThrow("HTTP 429");
-    expect(await second.release("1")).toEqual({ status: "absent" });
+    expect(await second.release("1")).toEqual({ status: "absent", reason: "never_started" });
     expect(await f.pool(limited).reconcile(request("first"))).toMatchObject({ status: "pending" });
     expect(f.calls).toEqual(["POST", "POST", "GET"]);
     f.advance(1);
@@ -70,7 +70,7 @@ describe("Vercel create admission with the real SDK", () => {
     await expect(f.pool(limited).provision(request("first"))).rejects.toThrow("HTTP 503");
     expect(await f.pool(limited).provision(request("deferred"))).toMatchObject({ status: "pending" });
     f.advance(60_000);
-    expect(await f.pool(limited).reconcile(request("deferred"))).toEqual({ status: "absent" });
+    expect(await f.pool(limited).reconcile(request("deferred"))).toEqual({ status: "absent", reason: "never_started" });
     expect(f.calls).toEqual(["POST"]);
   });
 

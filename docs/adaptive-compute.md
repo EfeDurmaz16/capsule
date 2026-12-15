@@ -63,6 +63,7 @@ Use `reconcile({ prewarm: true })` for one predictive pass, or `reconcile()` for
 
 ## Recovery limits
 
+- A 401 or 403 response to the sole sandbox creation request retires that key and frees its slot. Direct `pool.provision()` surfaces the refusal. The pool's `reconcile()`, `observe()` and `release()` report `{ status: "absent", reason: "never_started" }` for a retired, unsubmitted lease or this confirmed refusal. A later read or delete refusal cannot settle an uncertain creation. A verified deletion of a previously observed sandbox reports `absent` without that reason.
 - `busy` means capacity or the execution is occupied. `pending` grants no access. Retry with backoff and the same identity. A lost allocation reply keeps the same key while pending. A failed delete keeps capacity occupied until the pool verifies absence. Repeat `close()` or `reconcile()` to retry outstanding drains.
 - The controller serializes decisions and provider calls in one process. Its cap and affinity map are local. After a process crash, never adopt a previous execution's sandbox from its name. Keep the durable pool database, inspect `pool.sweep()`, and use `pool.sweep({ apply: true })` to drain expired or draining leases. Process all cursor pages. Account for unexpired leases before restarting allocation. Use provider quotas for a fleet-wide cap.
 - Local tests exercise simulated time and the real SQLite pool through a fake HTTP transport. They do not measure live latency, savings or multi-process enforcement.

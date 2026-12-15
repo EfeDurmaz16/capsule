@@ -24,7 +24,9 @@ export interface VercelWorkerRequest {
 }
 
 export type VercelWorkerObservation =
-  { status: "observed"; id: string; expiresAtMs: number } | { status: "pending"; id: string; expiresAtMs: number } | { status: "absent" };
+  | { status: "observed"; id: string; expiresAtMs: number }
+  | { status: "pending"; id: string; expiresAtMs: number }
+  | { status: "absent"; reason?: "never_started" };
 
 /** No prior claim for this key and the request was refused before admission. */
 export class VercelWorkerPreflightRefused extends DOMException {}
@@ -46,6 +48,14 @@ interface Lease {
   draining: number;
 }
 
+// A terminal, unsubmitted claim or a definitive denial of the sole create.
+// Missing rows, missing provider resources and failed reads cannot prove this.
+function neverStarted(lease: Lease) {
+  return lease.draining === 1 && lease.sent === 0 && lease.session === null;
+}
+
+const neverStartedObservation = Object.freeze({ status: "absent", reason: "never_started" } as const);
+
 /** Control one project-scoped pool of expendable named sandboxes. Retain the state file across restarts. */
 export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
   const { account, project } = options.binding;
@@ -61,7 +71,7 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
     .digest("hex");
   const now = options.now ?? Date.now;
 
-  function mutation(connection: VercelConnection) {
+  function mutation(connection: VercelConnection, creating?: Lease) {
     const scopedFetch = connection.fetch;
     const controller = new AbortController();
     const once: typeof globalThis.fetch = async (input, init) => {
@@ -70,6 +80,22 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
       // arrive after a concurrent drain removed the first sandbox. Observe instead.
       try {
         const response = await scopedFetch(input, init);
+        // Only the sole create's own authorization refusal proves non-creation.
+        // A later read or delete denial says nothing about an earlier submission.
+        if (
+          creating &&
+          init.method === "POST" &&
+          (response.status === 401 || response.status === 403) &&
+          new URL(input instanceof Request ? input.url : input).pathname === "/v3/sandboxes"
+        ) {
+          await transaction((db) => {
+            // Retire the key permanently, using the same state as a drained unsent lease.
+            const retired = db
+              .prepare("UPDATE capsule_vercel_worker_v1 SET draining=1, sent=0 WHERE name=? AND claim=? AND sent=1 AND session IS NULL")
+              .run(creating.name, creating.claim);
+            if (retired.changes) db.prepare("DELETE FROM capsule_vercel_sweep_v1 WHERE scope=? AND name=?").run(scope, creating.name);
+          });
+        }
         if (init.method === "POST" && (response.status === 429 || response.status === 503)) {
           const retryAfter = response.headers.get("retry-after");
           await transaction((db) => deferCreates(db, account, retryAfter, now()));
@@ -167,9 +193,9 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
       if (sandbox?.status === "running" && !current.draining && now() < current.expiresAtMs) {
         return { status: "observed", id: current.name, expiresAtMs: current.expiresAtMs };
       }
-      if (!sandbox && (current.session || (current.draining && !current.sent))) {
+      if (!sandbox && (current.session || neverStarted(current))) {
         if (current.draining) db.prepare("DELETE FROM capsule_vercel_sweep_v1 WHERE scope=? AND name=?").run(scope, lease.name);
-        return { status: "absent" };
+        return neverStarted(current) ? neverStartedObservation : { status: "absent" };
       }
       return { status: "pending", id: current.name, expiresAtMs: current.expiresAtMs };
     });
@@ -177,6 +203,7 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
 
   async function observe(key: string): Promise<VercelWorkerObservation> {
     const lease = await transaction((db) => row(db, nameFor(key)));
+    if (neverStarted(lease)) return neverStartedObservation;
     return noteObservation(lease, await lookup(lease));
   }
 
@@ -221,7 +248,7 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
         const timeout = expiresAtMs - dispatchAt;
         const remaining = Math.min(timeout, admittedAt + createDeadlineMs - dispatchAt);
         if (remaining <= 0) throw new Error("Vercel worker request expired before dispatch.");
-        const { credentials, signal } = mutation(connection);
+        const { credentials, signal } = mutation(connection, lease);
         await Sandbox.create({
           ...credentials,
           signal: AbortSignal.any([signal, AbortSignal.timeout(remaining)]),
@@ -326,7 +353,13 @@ export function vercelWorkerPool(options: VercelWorkerPoolOptions) {
         if (!current) throw new VercelWorkerPreflightRefused("Vercel worker request has expired.", "AbortError");
         return release(request.sandbox.idempotencyKey);
       }
-      return provision(request);
+      try {
+        return await provision(request);
+      } catch (error) {
+        const lease = await transaction((db) => findLease(db, fixed.name));
+        if (lease?.config === fixed.config && neverStarted(lease)) return neverStartedObservation;
+        throw error;
+      }
     }
   };
 }

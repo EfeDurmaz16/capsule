@@ -34,6 +34,7 @@ function fixture() {
   let visible = true;
   let keepAfterDelete = false;
   let beforeCreate: (() => Promise<void>) | undefined;
+  let rejection: { method: "GET" | "POST" | "DELETE"; status: number } | undefined;
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
@@ -43,6 +44,11 @@ function fixture() {
     expect(request.redirect).toBe("error");
     expect(request.credentials).toBe("omit");
     calls.push(request.method);
+    if (rejection?.method === request.method) {
+      const { status } = rejection;
+      rejection = undefined;
+      return new Response(null, { status });
+    }
     let sandbox = sandboxes.get(url.pathname.split("/").at(-1)!);
     if (request.method === "POST") {
       expect(url.pathname).toBe("/v3/sandboxes");
@@ -104,6 +110,9 @@ function fixture() {
     statePath,
     requests,
     pool,
+    denyNext(method: "GET" | "POST" | "DELETE", status: number) {
+      rejection = { method, status };
+    },
     loseCreate() {
       loseCreate = true;
     },
@@ -348,6 +357,68 @@ describe("Vercel worker sweep after a controller restart", () => {
 describe("Vercel worker renewable credentials", () => {
   const tenant = "fabric-test";
   const options = { tenant, image: "test/image:v1", maxWorkers: 1, ttlMs: 60_000, windowMs: 1000, idleMs: 50 };
+
+  it.each([401, 403])("retires only the denied create key and releases its adaptive slot after HTTP %i", async (status) => {
+    const f = fixture();
+    f.denyNext("POST", status);
+    await expect(f.pool().provision(workerRequest)).rejects.toMatchObject({ response: { status } });
+    const offline = f.pool(tenant, {
+      get: async () => {
+        throw new Error("issuer offline");
+      }
+    });
+    const expected = { status: "absent", reason: "never_started" };
+    expect(await offline.observe("work-1")).toEqual(expected);
+    expect(await offline.reconcile(workerRequest)).toEqual(expected);
+    expect(await offline.release("work-1")).toEqual(expected);
+    await expect(f.pool().provision(workerRequest)).rejects.toThrow("draining");
+    expect((await f.pool().sweep()).entries).toEqual([]);
+    expect(f.calls).toEqual(["POST"]);
+
+    f.denyNext("POST", status);
+    expect(await f.pool().reconcile({ ...workerRequest, sandbox: { idempotencyKey: "work-2" } })).toEqual(expected);
+
+    const workers = adaptiveWorkerPool(f.pool(tenant, { get: async () => "fixture" }), { ...options, now: () => initial });
+    f.denyNext("POST", status);
+    expect(await workers.acquire({ tenant, execution: "first" })).toEqual({ status: "pending" });
+    expect(workers.snapshot()).toMatchObject({ total: 0 });
+    const next = await workers.acquire({ tenant, execution: "second" });
+    if (next.status !== "ready") throw new Error("Denied create held capacity.");
+    expect(f.calls).toEqual(["POST", "POST", "POST", "POST", "GET"]);
+    expect(await next.release()).toBe("absent");
+  });
+
+  it("keeps an ambiguous claim through denied observations, a missing read and a denied delete", async () => {
+    const f = fixture();
+    f.loseCreate();
+    await expect(f.pool().reconcile(workerRequest)).rejects.toThrow("create reply lost");
+    f.denyNext("GET", 403);
+    await expect(f.pool().reconcile(workerRequest)).rejects.toMatchObject({ response: { status: 403 } });
+    f.setVisible(false);
+    expect(await f.pool().reconcile(workerRequest)).toMatchObject({ status: "pending" });
+    f.setVisible(true);
+    f.denyNext("DELETE", 401);
+    await expect(f.pool().release("work-1")).rejects.toMatchObject({ response: { status: 401 } });
+    expect((await f.pool().sweep()).entries).toHaveLength(1);
+    expect(await f.pool().release("work-1")).toEqual({ status: "absent" });
+    expect(f.calls).toEqual(["POST", "GET", "GET", "GET", "DELETE", "GET", "DELETE", "GET"]);
+  });
+
+  it("does not clear a claim on an error with a status field or a denied first read", async () => {
+    const lost = fixture();
+    lost.beforeCreate(async () => {
+      throw Object.assign(new Error("transport failed"), { response: { status: 401 } });
+    });
+    await expect(lost.pool().reconcile(workerRequest)).rejects.toThrow("transport failed");
+    expect(await lost.pool().reconcile(workerRequest)).toMatchObject({ status: "pending" });
+    expect(lost.calls).toEqual(["POST", "GET"]);
+
+    const accepted = fixture();
+    accepted.denyNext("GET", 403);
+    await expect(accepted.pool().reconcile(workerRequest)).rejects.toMatchObject({ response: { status: 403 } });
+    expect(await accepted.pool().reconcile(workerRequest)).toMatchObject({ status: "observed" });
+    expect(accepted.calls).toEqual(["POST", "GET", "GET"]);
+  });
 
   it("reclaims the only adaptive slot after a failed first exchange with no lease", async () => {
     const f = fixture();
