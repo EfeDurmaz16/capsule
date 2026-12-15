@@ -34,4 +34,6 @@ The provider uses [Vercel's token exchange](https://vercel.com/docs/oidc/policie
 
 Each instance keeps one in-memory value. The next read inside the renewal window starts a single load shared by concurrent callers. Each caller checks its own minimum after the load. Failure discards the old value and returns a sanitized error. A later read can try again. No background timer runs, and credential renewal never replays a sandbox operation or extends an in-flight request.
 
+After a Vercel API 401 or 403, the connector calls the provider's optional `invalidate(rejectedToken)`. The built-in provider forgets only a matching cached value. The next independent operation requests a fresh credential. A 403 may also indicate a policy denial. Rotating the issuer file alone does not revoke an issued token or stop a running sandbox.
+
 Run `pnpm exec vitest run packages/bridge-worker/src/credentials.test.ts packages/bridge-worker/src/vercel.test.ts` for local coverage with synthetic tokens and intercepted HTTP. Live issuer policy and sandbox authorization require a separately provisioned environment.

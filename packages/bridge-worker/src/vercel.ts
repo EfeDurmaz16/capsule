@@ -151,6 +151,14 @@ export function vercelConnector(options: VercelDriverOptions) {
       // APIError retains raw response bodies. Do not propagate echoed credentials.
       if (!response.ok && credentialProvider) {
         void response.body?.cancel().catch(() => {});
+        // Vercel can return 403 on expiry. Refresh only on a later operation.
+        if (response.status === 401 || response.status === 403) {
+          try {
+            credentialProvider.invalidate?.(bearer);
+          } catch {
+            // Preserve the original refusal even if a custom provider fails.
+          }
+        }
         const retry = response.headers.get("retry-after");
         const validRetry = retry && (/^\d+$/.test(retry) || new Date(retry).toUTCString() === retry);
         return new Response(null, { status: response.status, headers: validRetry ? { "retry-after": retry } : {} });

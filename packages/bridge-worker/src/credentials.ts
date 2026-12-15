@@ -1,7 +1,11 @@
 import { readResponse } from "./credentials-response.js";
 
 /** One provider instance per trust scope. Credentials never cross the bridge. */
-export type CredentialProvider<T> = { get(minValidityMs?: number): Promise<T> };
+export type CredentialProvider<T> = {
+  get(minValidityMs?: number): Promise<T>;
+  /** Forget only the rejected value. A late response must not discard a replacement. */
+  invalidate?(rejectedToken: T): void;
+};
 
 type Credential<T> = { value: T; expiresAtMs: number };
 
@@ -36,6 +40,9 @@ export function createRenewableCredentialProvider<T>({ load, now = Date.now, min
   }
 
   return {
+    invalidate(rejectedToken) {
+      if (cached?.value === rejectedToken) cached = undefined;
+    },
     async get(requested = 0) {
       const minimum = Math.max(floor, milliseconds(requested));
       if (!pending && cached && cached.expiresAtMs - milliseconds(now()) > minimum) return cached.value;

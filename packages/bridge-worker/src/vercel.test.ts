@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APIError, Sandbox } from "@vercel/sandbox";
 import { describe, expect, it, vi } from "vitest";
+import { createVercelOidcProvider } from "./credentials.js";
 import { buildDriver } from "./stdio.js";
 import { vercelConnector, vercelDriver, type VercelDriverOptions } from "./vercel.js";
 
@@ -44,6 +45,41 @@ describe("Vercel bridge driver", () => {
 });
 
 describe("Vercel bridge credentials", () => {
+  it.each([401, 403])("evicts the rejected bearer after HTTP %i without replaying or evicting a newer value", async (status) => {
+    let exchanges = 0;
+    const credentialProvider = createVercelOidcProvider({
+      teamId: binding.account,
+      subjectToken: async () => "test.subject.jwt",
+      fetch: async () => Response.json({ access_token: "token-" + ++exchanges })
+    });
+    const calls: (string | null)[] = [];
+    let finish!: (response: Response) => void;
+    const late = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const connect = vercelConnector({
+      binding,
+      credentialProvider,
+      fetch: async (_, init) => {
+        calls.push(new Headers(init?.headers).get("authorization"));
+        if (calls.length === 1) return late;
+        return new Response(null, { status: calls.length === 2 ? status : 404 });
+      }
+    });
+    const url = "https://api.vercel.com/v2/sandboxes/demo?teamId=team_test&projectId=prj_test";
+    const pending = (await connect()).fetch(url);
+    const concurrent = await connect();
+    expect((await concurrent.fetch(url)).status).toBe(status);
+    expect(exchanges).toBe(1);
+    const next = await connect();
+    expect((await next.fetch(url)).status).toBe(404);
+    finish(new Response(null, { status }));
+    await pending;
+    expect((await next.fetch(url)).status).toBe(404);
+    expect(calls).toEqual(["Bearer token-1", "Bearer token-1", "Bearer token-2", "Bearer token-2"]);
+    expect(exchanges).toBe(2);
+  });
+
   it("refuses ambiguous configuration, changed JWT scope and authorization echoes", async () => {
     const fetch = vi.fn(async () => Response.json({ error: { message: "secret-from-server" } }, { status: 403, headers: { "x-echo": "secret-from-server" } }));
     const claims = Buffer.from(JSON.stringify({ owner_id: binding.account, project_id: "prj_other" })).toString("base64url");
