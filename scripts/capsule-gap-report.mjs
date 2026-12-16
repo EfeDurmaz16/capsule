@@ -21,7 +21,7 @@ const adapterDefinitions = [
     displayName: "E2B",
     packageDir: "e2b",
     notes:
-      "Cloud sandbox create, exec, file read/write/list, and destroy are implemented through the E2B SDK. A nonzero exit is a normal result; exec input, artifacts and streaming logs are unsupported, and port exposure is experimental (per-port E2B hosts)."
+      "Cloud sandbox create, exec, file read/write/list, and destroy are implemented through the E2B SDK. A nonzero exit is a normal result; exec input, artifacts and streaming logs are unsupported, and port exposure is experimental (per-port E2B hosts). With `enforceIpv4EgressAllowlist`, Capsule requests literal IPv4 destinations and an IPv4 default-deny rule from E2B at sandbox creation. Hostnames, IPv6 addresses, CIDRs and empty lists are rejected in this mode. Without opt-in, Capsule sends no allowlist. The aggregate capability is experimental. The local fixture verifies the request; packet filtering, IPv6 and provider-internal traffic remain unverified. [E2B Internet access](https://docs.e2b.dev/network/internet-access)."
   },
   {
     displayName: "Daytona",
