@@ -15,6 +15,7 @@ import {
   withJobLease,
   capabilityModelDocsUrl,
   classifyProviderService,
+  evaluatePolicy,
   explainPolicy,
   explainSupportLevel,
   getProviderSelectionRecipe,
@@ -92,7 +93,7 @@ import {
   serviceDeployProfile,
   serviceDeployProfileAdapters
 } from "./adapters.js";
-import { commandSpecs, globalOptionSpecs, helpText, isEdgeSchema, optionSpecs, parseCommandLine } from "./commands.js";
+import { commandSpecs, globalOptionSpecs, helpText, isEdgeLogs, isEdgeSchema, optionSpecs, parseCommandLine } from "./commands.js";
 import {
   CliError,
   confirm,
@@ -143,6 +144,8 @@ interface ParsedArgs {
   since?: string;
   until?: string;
   id?: string;
+  deadlineMs?: number;
+  limit?: number;
   project?: string;
   name?: string;
   parent?: string;
@@ -3351,6 +3354,21 @@ export async function main(argv: string[]): Promise<void> {
       return;
     }
     case "edge": {
+      if (isEdgeLogs(parsed.name, parsed.positionals?.[0])) {
+        if (!parsed.id?.trim()) throw usageError("Missing --id for edge logs.", "missing_value");
+        if (!parsed.projectId?.trim()) throw usageError("Missing --project-id for edge logs.", "missing_value");
+        const policy = await loadEffectivePolicy(parsed);
+        evaluatePolicy(policy, { capabilityPath: "edge.logs", supportLevel: "native" });
+        const capsule = await createCapsule(parsed, policy);
+        const result = await capsule.edge.logs({
+          id: parsed.id,
+          providerOptions: { api: "runtime", projectId: parsed.projectId },
+          limit: parsed.limit,
+          ...(parsed.deadlineMs === undefined ? {} : { bounds: { deadlineMs: parsed.deadlineMs } })
+        });
+        printJson(result);
+        return;
+      }
       if (parsed.adapter !== "cloudflare" && parsed.adapter !== "vercel") {
         throw usageError("edge requires --adapter cloudflare or --adapter vercel.", "missing_value");
       }

@@ -42,6 +42,7 @@ config-file s <file> Operation configuration JSON file
 container-name s <name> ECS container name
 context s <name> Kubernetes context
 database s <name> Neon database name
+deadline-ms n <ms> Stop reading runtime logs after this many milliseconds
 domain=domains a <domain> Adapter domain to scaffold (repeatable)
 dry-run b - Show what would run without running it
 entrypoint s <file> Edge entrypoint module
@@ -56,6 +57,7 @@ image-id s <ami> EC2 image id
 instance-type s <type> EC2 instance type
 kubeconfig s <file> Kubernetes kubeconfig path
 left=leftAdapter s <name> First provider to compare
+limit n <count> Maximum runtime log records to read
 location s <region> Cloud Run or Azure location
 mode s <mode> Emulation evidence mode (model, provider-http, or runtime)
 name s <name> Resource name
@@ -65,7 +67,7 @@ parent s <branch> Neon parent branch
 policy-file s <file> Policy JSON enforced before any provider call
 port n <port> Service port
 project s <id> Neon project id
-project-id s <id> Google Cloud project id
+project-id s <id> Google Cloud or Vercel project id
 project-name s <name> Vercel project name
 provider s <name> Provider to report on
 public-key s <file|pem> Ed25519 public key to verify signatures
@@ -110,6 +112,7 @@ const providerOptions = (
   "subscription-id target task-definition workers-dev-subdomain zone-id"
 ).split(" ");
 const executionOptions = [...providerOptions, "policy-file", "receipt-file"];
+const edgeLogOptions = ["id", "deadline-ms", "limit"];
 
 interface ActionSpec {
   summary: string;
@@ -254,13 +257,14 @@ export const commandSpecs: Record<string, CommandSpec> = {
     examples: ["machine --adapter fly --app-name my-app --name dev --image <image>"]
   },
   edge: {
-    summary: "Deploy an edge function",
+    summary: "Deploy an edge function or read Vercel runtime logs",
     usage: [
       "edge --adapter cloudflare|vercel --name <name> [options] <module>",
       "edge --adapter cloudflare|vercel --config-file <file> [options]",
-      "edge schema --adapter cloudflare|vercel"
+      "edge schema --adapter cloudflare|vercel",
+      "edge logs --adapter vercel --project-id <project> --id <deployment> [--deadline-ms <ms>] [--limit <count>]"
     ],
-    options: [...executionOptions, "name", "entrypoint", "route", "config-file"],
+    options: [...executionOptions, "name", "entrypoint", "route", "config-file", ...edgeLogOptions],
     args: ["module"],
     examples: ["edge --adapter cloudflare --name my-worker ./dist/worker.js"]
   },
@@ -474,9 +478,13 @@ export function parseCommandLine(argv: string[]): ParsedLine {
       values.push(token.value);
       target[spec.field] = values;
     } else if (spec.kind === "number") {
-      const port = Number(token.value);
-      if (!Number.isInteger(port) || port < 1 || port > 65_535) throw usageError(`${token.rawName} must be a port number from 1 to 65535.`);
-      target[spec.field] = port;
+      const value = Number(token.value);
+      if (token.name === "port") {
+        if (!Number.isInteger(value) || value < 1 || value > 65_535) throw usageError(`${token.rawName} must be a port number from 1 to 65535.`);
+      } else if (!/^\d+$/.test(token.value) || !Number.isSafeInteger(value) || value < 1) {
+        throw usageError(`${token.rawName} must be a positive safe integer.`);
+      }
+      target[spec.field] = value;
     } else {
       target[spec.field] = token.value;
     }
@@ -544,6 +552,17 @@ export function parseCommandLine(argv: string[]): ParsedLine {
   // Resolve explicit names before any provider-specific argument checks or discovery.
   if (typeof target.adapter === "string") target.adapter = canonicalAdapterName(target.adapter);
   const edgeSchema = parsed.command === "edge" && isEdgeSchema(target.name, positionals[0]);
+  if (parsed.command === "edge" && !edgeSchema) {
+    if (isEdgeLogs(target.name, positionals[0])) {
+      if (target.adapter !== "vercel") throw usageError("Select --adapter vercel for edge logs.");
+      const allowed = ["adapter", "project-id", "policy-file", "receipt-file", ...edgeLogOptions];
+      const unsupported = seen.find((name) => !allowed.includes(name) && !globalOptionSpecs[name]);
+      if (unsupported) throw usageError(`capsule edge logs does not take --${unsupported}.`, "unknown_option");
+    } else {
+      const unsupported = seen.find((name) => edgeLogOptions.includes(name));
+      if (unsupported) throw usageError(`--${unsupported} requires edge logs.`, "unknown_option");
+    }
+  }
   const action = edgeSchema ? "schema" : path[1];
   const actionOptions = edgeSchema ? ["adapter"] : command.actions?.[action ?? ""]?.options;
   const notHereForAction = actionOptions && seen.find((name) => !actionOptions.includes(name) && !globalOptionSpecs[name]);
@@ -634,6 +653,10 @@ export function parseCommandLine(argv: string[]): ParsedLine {
 
 export function isEdgeSchema(name: unknown, module: unknown): boolean {
   return name === undefined && module === "schema";
+}
+
+export function isEdgeLogs(name: unknown, module: unknown): boolean {
+  return name === undefined && module === "logs";
 }
 
 function rejectBlankConfigTarget(options: readonly string[], target: Record<string, unknown>): void {
