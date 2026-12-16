@@ -135,6 +135,18 @@ describe.skipIf(process.platform === "win32")("runDocker", () => {
     expect(result.truncation?.stdout).toMatchObject({ truncated: true, capturedBytes: 2 });
   });
 
+  it("PERF-10: a cap straddling separate UTF-8 writes counts only complete characters", async () => {
+    fakeDocker("printf 'ab\\360\\237'; printf 'cd\\303\\251' >&2; sleep 0.05; printf '\\230\\200end'");
+    const bounds = { ...defaultCaptureBounds, maxBytes: 4, deadlineMs: Number.MAX_SAFE_INTEGER };
+    const result = await runDocker(["exec", "c", "x"], { timeoutMs: 5_000, outputBounds: { stdout: bounds, stderr: bounds } });
+    expect(result.stdout).toBe("ab");
+    expect(result.stderr).toBe("cdé");
+    expect(result.truncation).toEqual({
+      stdout: { truncated: true, capturedBytes: 2, limit: 4, reason: "bytes" },
+      stderr: { truncated: false, capturedBytes: 4 }
+    });
+  });
+
   it("PERF-10: overflow error rejects with CaptureLimitError after the command exits", async () => {
     fakeDocker("printf 'abcdef'");
     const bounds = { ...defaultCaptureBounds, maxBytes: 2, deadlineMs: Number.MAX_SAFE_INTEGER, overflow: "error" as const };
@@ -143,12 +155,14 @@ describe.skipIf(process.platform === "win32")("runDocker", () => {
     );
   });
   it("PERF-10: a timeout wins over a capture-limit error, so the caller learns the process may still run", async () => {
-    fakeDocker("printf 'abcdef'; sleep 5");
+    fakeDocker("printf 'a\\360'; sleep 0.05; printf '\\237\\230\\200'; sleep 5");
     const bounds = { ...defaultCaptureBounds, maxBytes: 2, overflow: "error" as const, deadlineMs: Number.MAX_SAFE_INTEGER };
     const result = await runDocker(["exec", "c", "x"], { timeoutMs: 300, outputBounds: { stdout: bounds, stderr: bounds } });
     expect(result).toMatchObject({ exitCode: 124, timedOut: true, timeoutNote: "Command timed out after 300ms" });
     expect(result.captureLimit).toBeInstanceOf(CaptureLimitError);
-    expect(result.truncation?.stdout).toMatchObject({ truncated: true, reason: "bytes", limit: 2 });
+    expect(result.stdout).toBe("a");
+    expect(result.truncation?.stdout).toEqual({ truncated: true, capturedBytes: 1, reason: "bytes", limit: 2 });
+    expect(result.captureLimit?.truncation).toEqual(result.truncation?.stdout);
 
     // Through the adapter the same run is an unknown outcome, not a capture-limit error.
     const adapter = docker({

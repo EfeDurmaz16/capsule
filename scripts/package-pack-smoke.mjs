@@ -82,7 +82,8 @@ const packedSizeBudgetBytes = {
   "@capsule-sdk/daytona": 8 * kib,
   // Limits measured 13852 bytes on hosted Node 22/24. Including warm pools and image clones
   // measured 16765 bytes after pruning and pnpm pack (6a3de72, 1ebd23a, 8978e21).
-  "@capsule-sdk/docker": 17 * kib,
+  // Trusted artifact batching and UTF-8 stream bounds measured 18401 bytes on Node 22/24 (1bd378e).
+  "@capsule-sdk/docker": 18 * kib,
   "@capsule-sdk/e2b": 6 * kib,
   "@capsule-sdk/ec2": 6 * kib,
   "@capsule-sdk/ecs": 10 * kib,
@@ -97,7 +98,8 @@ const packedSizeBudgetBytes = {
   "@capsule-sdk/ai": 7 * kib,
   // Worker credentials, drives and capacity control measured 56581 bytes on hosted Node 22/24 (428047a).
   "@capsule-sdk/bridge-worker": 56 * kib,
-  "@capsule-sdk/cli": 46 * kib,
+  // Bounded Vercel log options and CLI documentation measured 47555 bytes on Node 22/24 (1bd378e).
+  "@capsule-sdk/cli": 47 * kib,
   "@capsule-sdk/core": 64 * kib,
   "@capsule-sdk/presets": 7 * kib,
   "@capsule-sdk/preview": 14 * kib,

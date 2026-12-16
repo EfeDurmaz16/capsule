@@ -2,13 +2,44 @@
 // by the CI job bridge-artifact (pnpm bridge:sea, pnpm bridge:artifact-smoke); these keep the guards
 // around it honest without building a 100 MB binary in every test run.
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import assert from "node:assert/strict";
 import { comparable, isNativeExecutable, runtimesOnPath } from "./bridge-artifact-smoke.mjs";
-import { supportsBuildSea, withoutHashbang } from "./build-bridge-worker-sea.mjs";
+import { buildOptions, bundleSeaMain, supportsBuildSea, withoutHashbang } from "./build-bridge-worker-sea.mjs";
+
+test("BRIDGE-ARTIFACT: SEA embeds a V8 code cache unless explicitly disabled", () => {
+  assert.equal(buildOptions([]).useCodeCache, true);
+  const out = join(tmpdir(), "uncached-worker");
+  assert.deepEqual(buildOptions(["--no-code-cache", "--out", out]), { out, useCodeCache: false });
+});
+
+test("BRIDGE-ARTIFACT: the SEA bundle loads node:sqlite lazily without a dynamic import hook", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "capsule-sea-import-"));
+  try {
+    const entry = join(dir, "lazy.cjs");
+    writeFileSync(entry, 'module.exports = async () => (await import("node:sqlite")).DatabaseSync;');
+    const bundle = await bundleSeaMain(entry, dir);
+    const loaded = [];
+    const module = { exports: {} };
+    const DatabaseSync = class {};
+    runInNewContext(readFileSync(bundle, "utf8"), {
+      module,
+      require(name) {
+        loaded.push(name);
+        return { DatabaseSync };
+      }
+    });
+    assert.deepEqual(loaded, []);
+    assert.equal(await module.exports(), DatabaseSync);
+    assert.deepEqual(loaded, ["node:sqlite"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("BRIDGE-ARTIFACT: --build-sea is required, which arrived in Node 25.5.0", () => {
   for (const version of ["v22.23.2", "v24.19.0", "v25.4.9", "v24.99.0"]) assert.equal(supportsBuildSea(version), false, version);

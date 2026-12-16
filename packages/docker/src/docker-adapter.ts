@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -31,11 +31,14 @@ import {
 } from "@capsule-sdk/core";
 import { capsuleOperationTags, capsuleOwnerLabelKeys, collectFileArtifacts, logsFromOutput, redactSecrets, resolveExecOutputBounds } from "@capsule-sdk/core";
 import { dockerAvailable, runDocker, type DockerCommandResult, type DockerOutputBounds, type RunDockerOptions } from "./docker-cli.js";
+import { tryArtifactBatch } from "./artifact-batch.js";
 
 type DockerRunner = (args: string[], options?: RunDockerOptions) => Promise<DockerCommandResult>;
 
 export interface DockerAdapterOptions {
   defaultImage?: string;
+  /** Opt in for trusted Linux images with /usr/local/bin/node. See docs/artifacts.md. */
+  artifactBatch?: "trusted-node";
   /** For trusted Linux sandbox images with /bin/cat and private cgroup v2. Checked before admission and exec. */
   sandboxLimits?: { cpu: number; memoryMb: number; pids: number };
   /** `docker create --pull` policy for sandbox.create; "never" fails on a missing image instead of contacting a registry. */
@@ -132,7 +135,7 @@ export const dockerCapabilities: CapabilityMap = {
     filesystemPolicy: "emulated",
     secretMounting: "emulated",
     // Emulated at the adapter boundary: exec collects ExecSpec.artifactPaths from the live container
-    // with `docker cp` and hashes them, rather than a provider-native artifact store.
+    // with `docker cp` or the trusted file batch helper, then hashes them on the host.
     artifacts: "emulated"
   },
   job: {
@@ -306,13 +309,19 @@ export function dockerSandboxCreateArgs(input: DockerSandboxCreateArgsInput): st
   ];
 }
 
-// Copy the requested container paths into a throwaway temp dir with `docker cp`, then hash them with
+// Copy the requested container paths into a throwaway temp dir, then hash them with
 // the shared filesystem collector. Only works while the container is alive, so this is used for
 // sandbox.exec (long-lived container) and not for job.run (which uses `docker run --rm`).
 // Each path keeps its location relative to the deepest directory shared by all requested paths, so
 // /a/out.txt and /b/out.txt land at a/out.txt and b/out.txt instead of overwriting each other, while a
 // single path or paths in one directory keep the plain basename layout.
-async function collectSandboxArtifacts(runner: DockerRunner, containerId: string, placements: ArtifactPlacement[]): Promise<Artifact[]> {
+async function collectSandboxArtifacts(
+  runner: DockerRunner,
+  containerId: string,
+  placements: ArtifactPlacement[],
+  batchBounds?: DockerOutputBounds,
+  signal?: AbortSignal
+): Promise<Artifact[]> {
   const dir = await mkdtemp(join(tmpdir(), "capsule-docker-artifacts-"));
   try {
     if (hasNestedPlacement(placements)) {
@@ -322,11 +331,25 @@ async function collectSandboxArtifacts(runner: DockerRunner, containerId: string
         await copyArtifact(runner, containerId, placement, realTargetDirectory(dir, placement));
       }
     } else {
-      // Disjoint paths land in disjoint subtrees, so the copies can overlap (PERF-14). It is still one
-      // `docker cp` per path with the same arguments; only the waiting overlaps. The tree is fresh, so each
-      // distinct target directory is created once, synchronously, with no thread pool round trip per path.
+      // Only disjoint paths qualify for batching or concurrent copies (PERF-14). No helper output
+      // ever determines a host path. Finish validating the entire batch before writing any bytes.
       for (const targetDir of new Set(placements.map((placement) => placement.targetDir))) mkdirSync(join(dir, targetDir), { recursive: true });
-      await copyConcurrently(runner, containerId, dir, placements);
+      const batch =
+        batchBounds &&
+        (await tryArtifactBatch(
+          runner,
+          containerId,
+          placements.map((entry) => entry.path),
+          batchBounds,
+          signal
+        ));
+      if (batch) {
+        for (const [index, entry] of placements.entries()) {
+          writeFileSync(join(dir, entry.targetDir, posix.basename(entry.path)), batch[index]!, { flag: "wx", mode: 0o600 });
+        }
+      } else {
+        await copyConcurrently(runner, containerId, dir, placements);
+      }
     }
     return collectFileArtifacts(dir).artifacts;
   } finally {
@@ -647,7 +670,8 @@ class DockerSandbox implements Sandbox {
     readonly handle: SandboxHandle,
     private readonly context: AdapterContext,
     private readonly runner: DockerRunner,
-    private readonly limits?: SandboxLimits
+    private readonly limits?: SandboxLimits,
+    private readonly artifactBatch?: DockerAdapterOptions["artifactBatch"]
   ) {}
 
   async exec(spec: ExecSpec): Promise<ExecResult> {
@@ -714,7 +738,9 @@ class DockerSandbox implements Sandbox {
       );
     }
     const stderr = redactCapturedOutput(result.stderr, result.truncation?.stderr, spec.env, this.context.policy);
-    const artifacts = placements ? await collectSandboxArtifacts(this.runner, this.handle.id, placements) : [];
+    const artifacts = placements
+      ? await collectSandboxArtifacts(this.runner, target, placements, this.artifactBatch === "trusted-node" ? outputBounds : undefined, spec.signal)
+      : [];
     const receipt = this.context.receipts
       ? this.context.createReceipt({
           type: "sandbox.exec",
@@ -911,7 +937,7 @@ export function docker(options: DockerAdapterOptions = {}): CapsuleAdapter {
             createdAt,
             metadata: { image, name: spec.name, exposedPorts: spec.exposedPorts ?? [] }
           };
-          return new DockerSandbox(handle, context, runner, limits);
+          return new DockerSandbox(handle, context, runner, limits, options.artifactBatch);
         }
       },
       supportsExecAbort: true,
@@ -983,7 +1009,7 @@ export function docker(options: DockerAdapterOptions = {}): CapsuleAdapter {
               resource: { id, name, status: "running" }
             });
           }
-          return new DockerSandbox(handle, context, runner, limits);
+          return new DockerSandbox(handle, context, runner, limits, options.artifactBatch);
         } catch (error) {
           if (error instanceof UnknownOutcomeError) throw error;
           return await rollbackCreatedContainer(runner, locator, error);
@@ -997,7 +1023,7 @@ export function docker(options: DockerAdapterOptions = {}): CapsuleAdapter {
           throw dockerCliError(`docker inspect failed while attaching: ${inspected.stderr}`, inspected);
         }
         const handle: SandboxHandle = { id: spec.id, provider, createdAt: inspected.stdout.trim(), metadata: { attached: true } };
-        return new DockerSandbox(handle, context, runner, limits);
+        return new DockerSandbox(handle, context, runner, limits, options.artifactBatch);
       }
     },
     job: {

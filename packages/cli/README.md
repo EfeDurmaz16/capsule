@@ -48,6 +48,16 @@ printf 'Capsule exit status: %s\n' "$status"
 
 The CLI returns status 7. Its JSON report contains `outcome: "ran"`, `job.exitCode: 7` and the command's message in `job.stderr`. Docker removes the job container after a command failure too. The package-install CI runs these lifecycle checks against a real Docker daemon.
 
+## Preview Vercel runtime logs
+
+Set `VERCEL_TOKEN` and supply the project and deployment IDs. This example reads up to 20 live records and stops after two seconds even if the stream goes quiet.
+
+```sh
+./node_modules/.bin/capsule edge logs --adapter vercel --project-id prj_example --id dpl_example --limit 20 --deadline-ms 2000 --json
+```
+
+Check `truncation.reason` for a record, byte or deadline limit. Omitting `--deadline-ms` keeps the SDK's 60-second deadline.
+
 ## Run an emulator
 
 Run E2B with the installed CLI.

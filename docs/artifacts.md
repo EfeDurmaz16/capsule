@@ -71,7 +71,7 @@ The Docker adapter declares `sandbox.artifacts` as `emulated`: collection happen
 boundary, not in a provider-native artifact store. `job.artifacts` is declared `unsupported` (see below).
 
 - `sandbox.exec` collects artifacts. Pass `ExecSpec.artifactPaths` (container paths). After the command
-  runs, the adapter copies each path out of the live container with `docker cp` into a throwaway temp dir,
+  runs, the adapter copies each path out of the live container into a throwaway temp dir,
   runs `collectFileArtifacts` over it, and returns the results on `ExecResult.artifacts` (and the receipt's
   `artifactHashes`). A failing `docker cp` surfaces as a provider error.
 
@@ -85,7 +85,7 @@ boundary, not in a provider-native artifact store. `job.artifacts` is declared `
   `a/out.txt` and `b/out.txt` instead of overwriting each other. A path requested twice, or the container
   root itself, is rejected before any `docker cp`.
 
-- Each path is one `docker cp` call. Paths where none lies inside another are copied up to four at a time;
+- By default each path is one `docker cp` call. Paths where none lies inside another are copied up to four at a time;
   when one requested path is inside another, or two paths could name one host path on a case- or
   Unicode-insensitive file system (`/c/out` and `/c/OUT/x`), the copies run one after another in request
   order. Before each of those copies every directory on the way to its destination is checked: if an earlier
@@ -101,6 +101,29 @@ boundary, not in a provider-native artifact store. `job.artifacts` is declared `
   restructuring job execution into a create/start/wait/cp/rm lifecycle; until that exists, job artifacts
   stay `[]` and the capability is declared `unsupported`. Use a sandbox with `artifactPaths` when you need
   artifacts from Docker.
+
+### Optional batching for trusted Node images
+
+Use `docker({ artifactBatch: "trusted-node" })` only when the operator trusts the image and its Node
+runtime, including after the user command. The helper runs as the container user and can return false
+content if that runtime is compromised. It requires Linux on x64 or arm64, `/usr/local/bin/node`, and
+`/proc/self/fd`. It is disabled on Windows hosts.
+
+For 2 to 1000 disjoint regular files, one extra `docker exec` can replace all the copies. The helper
+opens the exact requested paths component by component without following symbolic links. It sends
+indexed base64 bytes. The host validates the entire response, chooses the destinations from the request
+and runs the usual filesystem collector. Only hashes and metadata appear in artifacts and receipts.
+
+The fast path accepts canonical absolute paths using ASCII letters, digits, dots, hyphens, underscores
+and slashes outside `/dev`, `/proc` and `/sys`. It caps arguments at 64 KiB and total file bytes at
+1 MiB, reduced further for lower output limits. The helper timeout is at most five seconds.
+Ineligible paths, directories, oversize batches and unavailable helpers use the original copy path.
+An observed symlink or special file, a timeout, or malformed or truncated data fails collection.
+The default collector limits still apply to the original copy path.
+
+Run `CAPSULE_ARTIFACT_BATCH_SMOKE=1 pnpm exec vitest run packages/docker/src/artifact-batch.test.ts --reporter=verbose`
+to compare both modes on the same isolated sandbox. It requires a cached `node:22-alpine` image,
+disables networking and image pulls, and compares all file metadata and hashes over five alternating runs.
 
 ## Other sandbox providers
 

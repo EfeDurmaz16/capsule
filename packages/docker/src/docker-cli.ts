@@ -46,10 +46,10 @@ export interface RunDockerOptions {
 }
 
 class StreamCapture {
-  // StringDecoder, as stream.setEncoding("utf8") used before bounds existed: it keeps a leading BOM and
-  // decodes about eight times faster than a streaming TextDecoder (PERF-10 A/B against 7d3a28a).
+  // StringDecoder keeps a leading BOM and carries incomplete UTF-8 characters across writes.
   private readonly decoder = new StringDecoder("utf8");
   private text = "";
+  private tail?: Buffer;
   private readonly budget?: CaptureBudget;
   limitError?: CaptureLimitError;
 
@@ -63,21 +63,43 @@ class StreamCapture {
       return;
     }
     if (this.budget.exhausted) return;
+    // At the byte cap a 4-byte code point may straddle two writes. Keep the final
+    // few bytes together so takeBytes can back up to its lead byte across writes.
+    const captured = this.budget.truncation().capturedBytes;
+    const room = this.budget.bounds.maxBytes - captured;
+    if (this.tail) chunk = Buffer.concat([this.tail, chunk.subarray(0, room + 1 - this.tail.length)]);
+    let tail: Buffer | undefined;
+    if (chunk.length <= room && room - chunk.length < 3 && chunk[chunk.length - 1]! >= 0x80) {
+      const end = Math.max(0, room - 3);
+      tail = Buffer.from(chunk.subarray(end));
+      chunk = chunk.subarray(0, end);
+    }
+    let accepted: Uint8Array;
     try {
-      this.text += this.decoder.write(this.budget.takeBytes(chunk));
+      accepted = this.budget.takeBytes(chunk);
     } catch (error) {
       if (!(error instanceof CaptureLimitError)) throw error;
       this.limitError = error;
+      // The budget charged the fitting prefix before throwing. A later timeout
+      // returns that prefix and the error together, so their byte counts must agree.
+      accepted = chunk.subarray(0, error.truncation.capturedBytes - captured);
     }
+    if (this.budget.exhausted && this.budget.truncation().reason === "deadline") return;
+    this.tail = tail;
+    this.text += this.decoder.write(accepted);
   }
 
   finish(): string {
-    this.text += this.decoder.end();
+    // The deferred bytes already fit and arrived before the command closed. Charging
+    // them again here could discard them when a deadline caused the close.
+    this.text += this.decoder.end(this.tail);
     return this.text;
   }
 
   truncation(): CaptureTruncation | undefined {
-    return this.budget?.truncation();
+    const truncation = this.budget?.truncation();
+    if (truncation && this.tail) truncation.capturedBytes += this.tail.length;
+    return truncation;
   }
 }
 
