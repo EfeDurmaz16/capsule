@@ -93,6 +93,8 @@ This mode has its own handshake and accepts no v1 frames.
 
 The worker also builds as one executable that needs no Node, Bun or pnpm on the host, a Node single executable application: `pnpm build && pnpm bridge:sea` bundles the bin the package ships and runs `node --build-sea`, so the build needs Node 25.5 or later (Node 26 LTS; Node 22 and 24 would need a separate injector) and the executable embeds that Node. It is built for the platform it is built on, and signed ad hoc on macOS. `pnpm bridge:artifact-smoke` copies it to a fresh directory, runs it with an empty PATH, and replays every shared scenario, the refused frame fixtures and SIGTERM and SIGINT over its stdio. The CI job `bridge-artifact` does both on Linux x64.
 
+The build embeds a V8 code cache by default to reduce startup time. It needs no writable runtime cache directory. The CommonJS bundle turns lazy imports into deferred `require()` calls because a cached SEA cannot use `import()`. To compare startup or troubleshoot on the same host, build a second executable with `pnpm bridge:sea --no-code-cache --out ./worker-uncached`. Check the `useCodeCache` field in each build report.
+
 How the worker applies the protocol:
 
 - Checks run in a fixed order and stop at the first failure, all before any provider call: frame, JSON, message schema, action in profile, locator scope, idempotency, owner, policy (images, secrets), fresh approval. Then the request goes through the Capsule facade, which checks policy and the grant again before the adapter runs. Idempotency is checked before policy, because the shared scenario `duplicate_idempotency_key` expects a conflict for a changed request that policy would also refuse; the specification lists the same order.
