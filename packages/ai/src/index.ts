@@ -28,3 +28,10 @@ export {
   type OpenAIResponsesToolDescriptor,
   type VercelAiSdkToolDescriptor
 } from "./wrappers.js";
+export {
+  createHarnessSandboxPool,
+  type HarnessSandboxPool,
+  type HarnessSandboxPoolOptions,
+  type HarnessSandboxRequest,
+  type HarnessSandboxSession
+} from "./harness-pool.js";
