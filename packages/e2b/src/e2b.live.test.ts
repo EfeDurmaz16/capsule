@@ -46,9 +46,15 @@ describe("e2b live adapter", () => {
       await sandbox.destroy();
     }
 
-    expect(store.receipts.map((receipt) => receipt.type)).toEqual(["sandbox.create", "sandbox.exec", "sandbox.destroy"]);
-    for (const receipt of store.receipts) {
-      expect(receipt.metadata).toMatchObject({ runtimeVersion: process.version, adapterVersion: manifest.version });
-    }
+    const versions = { runtimeVersion: process.version, adapterVersion: manifest.version };
+    const fileMetadata = { path: testFile, byteLength: Buffer.byteLength("hello from capsule") };
+    expect(store.receipts).toMatchObject([
+      { type: "sandbox.create", metadata: versions },
+      { type: "sandbox.exec", exitCode: 0, metadata: versions },
+      { type: "sandbox.file.write", metadata: fileMetadata },
+      { type: "sandbox.file.read", metadata: fileMetadata },
+      { type: "sandbox.file.list", metadata: { path: testDir, entryCount: 1 } },
+      { type: "sandbox.destroy", metadata: versions }
+    ]);
   });
 });
