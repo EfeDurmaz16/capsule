@@ -35,3 +35,4 @@ export {
   type HarnessSandboxRequest,
   type HarnessSandboxSession
 } from "./harness-pool.js";
+export { local, vercel, daytona, type FleetOptions, type FleetProvider } from "./fleet.js";
