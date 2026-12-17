@@ -53,11 +53,64 @@ describe("fleet providers", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  test("an ambiguous create holds one slot until the owner confirms cleanup", async () => {
+    const failure = new Error("lost create response");
+    const create = vi.fn(createSession).mockRejectedValueOnce(failure);
+    const reconcile = vi.fn(async (_id: string) => true).mockResolvedValueOnce(false);
+    const pool = daytona({ capacity: 1, costMicros: 20, create, reconcile });
+    const id = "unconfirmed";
+    for (let i = 0; i < 2; i++) await expect(pool.getSandboxSession({ sandboxId: id })).rejects.toBe(failure);
+    expect(create).toHaveBeenCalledTimes(1);
+    await expect(pool.release(id)).rejects.toThrow(/Unconfirmed/);
+    await expect(pool.getSandboxSession({ sandboxId: "replacement" })).rejects.toThrow(/capacity/);
+    await Promise.all([pool.release(id), pool.release(id)]);
+    expect(reconcile.mock.calls).toEqual([[id], [id]]);
+    const replacement = await pool.getSandboxSession({ sandboxId: "replacement" });
+    await pool.close();
+    expect(replacement.destroy).toHaveBeenCalledTimes(1);
+    expect(reconcile).toHaveBeenCalledTimes(2);
+  });
+
+  test("a wrong create ID never authorizes destroying that resource or silently closing", async () => {
+    const foreign = await createSession({ sandboxId: "foreign", abortSignal: new AbortController().signal });
+    const pool = vercel({ capacity: 1, costMicros: 0, create: async () => foreign });
+    await expect(pool.getSandboxSession({ sandboxId: "owned" })).rejects.toThrow(/Invalid/);
+    await expect(pool.release("owned")).rejects.toThrow(/Unconfirmed/);
+    await expect(pool.close()).rejects.toThrow(/cleanup failed/);
+    expect(foreign.destroy).not.toHaveBeenCalled();
+  });
+
+  test("close during create aborts the shared attempt and requires reconciliation", async () => {
+    let started!: () => void;
+    const creating = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const reconcile = vi.fn(async () => true).mockRejectedValueOnce(new Error("unknown"));
+    const pool = local({
+      capacity: 1,
+      reconcile,
+      create: ({ abortSignal }) =>
+        new Promise<never>((_, reject) => {
+          abortSignal.addEventListener("abort", () => reject(abortSignal.reason), { once: true });
+          started();
+        })
+    });
+    const pending = expect(pool.getSandboxSession({ sandboxId: "starting" })).rejects.toMatchObject({ name: "AbortError" });
+    await creating;
+    await expect(pool.close()).rejects.toThrow(/cleanup failed/);
+    await pending;
+    await pool.close();
+    expect(reconcile).toHaveBeenCalledTimes(2);
+  });
+
   test("a failed resume never provisions and the next verified lookup can proceed", async () => {
     const create = vi.fn(createSession);
     const resume = vi.fn(createSession).mockRejectedValueOnce(new Error("denied"));
-    const pool = vercel({ capacity: 1, costMicros: 50, create, resume });
+    const reconcile = vi.fn(async () => false);
+    const pool = vercel({ capacity: 1, costMicros: 50, create, resume, reconcile });
     await expect(pool.getSandboxSession({ sandboxId: "owned" })).rejects.toThrow("denied");
+    await pool.release("owned");
+    expect(reconcile).not.toHaveBeenCalled();
     const session = await pool.getSandboxSession({ sandboxId: "owned" });
     expect(create).not.toHaveBeenCalled();
     await pool.close();

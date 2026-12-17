@@ -52,6 +52,10 @@ Pass `pool` to a scheduler such as Fabric or use `pool.getSandboxSession` direct
 - `capacity` counts outstanding sessions in one process. `capabilities` are the host's declared labels. Configure only capabilities the host actually provides.
 - `costMicros` is a conservative per allocation estimate in millionths of a US dollar. Here 50,000 means $0.05 as an example. Supply a nonnegative safe integer for each cloud provider, including an explicit zero for prepaid capacity. Local defaults to zero. The pool does not meter invoices or enforce spending limits.
 
+### When creation fails
+
+An error from a fleet provider's `create` can mean the VM started but its response was lost. The provider keeps that ID and its slot. Lookups surface the original failure. Supply an optional `reconcile(sandboxId): Promise<boolean>` callback to check the provider by ID during `release` or `close`. Return `true` only after confirming the create cannot still complete and the owned resource is absent. Check ownership before any cleanup. Missing callbacks, errors or other return values leave cleanup blocked and capacity reserved. Retry cleanup when the provider can confirm absence. A refused `resume` never calls `create` or `reconcile`.
+
 ## Ownership and cleanup
 
 - Use one pool per trusted namespace. Authorize IDs before lookup. Both newly created and resumed sandboxes must be safe for this caller to destroy.
