@@ -8,10 +8,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./fleet": {
+      "types": "./dist/fleet.d.ts",
+      "import": "./dist/fleet.js"
     }
   },
   "scripts": {
-    "build": "tsup src/index.ts --format esm --treeshake --minify && tsc -p tsconfig.json --emitDeclarationOnly",
+    "build": "tsup src/index.ts src/fleet.ts --clean --format esm --treeshake --minify && tsc -p tsconfig.json --composite false --emitDeclarationOnly",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

@@ -263,6 +263,25 @@ function writeImportSmoke(fixtureDir, packageNames) {
   );
 }
 
+function smokeFleetProviders(fixtureDir) {
+  const script = `
+    import { local, vercel, daytona } from "@capsule-sdk/ai/fleet";
+    import { equal } from "node:assert/strict";
+    for (const factory of [local, vercel, daytona]) {
+      let released = 0;
+      const provider = factory({
+        capacity: 1, costMicros: 0,
+        create: async ({ sandboxId }) => ({ id: sandboxId, async destroy() { released++; } })
+      });
+      const { getSandboxSession } = provider;
+      equal((await getSandboxSession({sandboxId:"pack-test"})).id, "pack-test");
+      await provider.close();
+      equal(released, 1);
+    }
+  `;
+  run("node", ["--input-type=module", "--eval", script], { cwd: fixtureDir });
+}
+
 function smokeCliBin(fixtureDir) {
   const output = run("pnpm", ["exec", "capsule", "capabilities", "--json"], { cwd: fixtureDir });
   const report = JSON.parse(output);
@@ -491,6 +510,7 @@ try {
     );
     run("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"], { cwd: fixtureDir, stdio: "inherit" });
     run("node", ["smoke.mjs"], { cwd: fixtureDir, stdio: "inherit" });
+    if (tarballs.some((tarball) => tarball.name === "@capsule-sdk/ai")) smokeFleetProviders(fixtureDir);
     if (tarballs.some((tarball) => tarball.name === "@capsule-sdk/cli")) {
       smokeCliBin(fixtureDir);
       if (options.dockerImage) {
