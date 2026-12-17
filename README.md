@@ -35,6 +35,7 @@ Capsule supports Docker, E2B, Daytona, Modal, Cloud Run, Cloudflare, Vercel, Neo
 
 ## More examples
 
+- [Run Codex with a bounded HarnessAgent v2 sandbox pool](docs/harness-agent.md)
 - [Prepare Docker workers ahead of demand](docs/docker-warm-pool.md)
 - [Run a Capsule worker for Fabric](docs/bridge-protocol.md)
 - [Use renewable credentials, clone a drive and manage spare workers](docs/fluid-sprint.md)
