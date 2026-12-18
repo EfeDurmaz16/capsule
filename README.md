@@ -35,6 +35,7 @@ Capsule supports Docker, E2B, Daytona, Modal, Cloud Run, Cloudflare, Vercel, Neo
 
 ## More examples
 
+- [Run the Nanocode HandProvider lifecycle against a Capsule fleet](examples/nanocode-hands/README.md)
 - [Run Codex with HarnessAgent v2 and configure fleet capacity](docs/harness-agent.md)
 - [Prepare Docker workers ahead of demand](docs/docker-warm-pool.md)
 - [Run a Capsule worker for Fabric](docs/bridge-protocol.md)

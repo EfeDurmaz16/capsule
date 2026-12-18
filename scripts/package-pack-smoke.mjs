@@ -95,7 +95,8 @@ const packedSizeBudgetBytes = {
   "@capsule-sdk/modal": 7 * kib,
   "@capsule-sdk/neon": 9 * kib,
   "@capsule-sdk/vercel": 13 * kib,
-  "@capsule-sdk/ai": 7 * kib,
+  // Hand leases in the fleet entry point measured 7989 bytes on hosted Node 24 (96d8b90).
+  "@capsule-sdk/ai": 8 * kib,
   // Worker credentials, drives and capacity control measured 56581 bytes on hosted Node 22/24 (428047a).
   "@capsule-sdk/bridge-worker": 56 * kib,
   // Bounded Vercel log options and CLI documentation measured 47555 bytes on Node 22/24 (1bd378e).
@@ -265,7 +266,7 @@ function writeImportSmoke(fixtureDir, packageNames) {
 
 function smokeFleetProviders(fixtureDir) {
   const script = `
-    import { local, vercel, daytona } from "@capsule-sdk/ai/fleet";
+    import { createHandProvider, local, vercel, daytona } from "@capsule-sdk/ai/fleet";
     import { equal } from "node:assert/strict";
     for (const factory of [local, vercel, daytona]) {
       let released = 0;
@@ -277,6 +278,16 @@ function smokeFleetProviders(fixtureDir) {
       equal((await getSandboxSession({sandboxId:"pack-test"})).id, "pack-test");
       await provider.close();
       equal(released, 1);
+      const dedicated = factory({
+        capacity: 1, costMicros: 0,
+        create: async ({ sandboxId }) => ({ id: sandboxId, async destroy() { released++; } })
+      });
+      const hands = createHandProvider({ provider: dedicated, size: "default", nanoUsdPerHour: 0 });
+      const hand = await hands.start("default");
+      equal(hands.session(hand.id).id, hand.id);
+      await hands.stop(hand.id);
+      await hands.close();
+      equal(released, 2);
     }
   `;
   run("node", ["--input-type=module", "--eval", script], { cwd: fixtureDir });

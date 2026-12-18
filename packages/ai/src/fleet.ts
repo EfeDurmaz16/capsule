@@ -75,3 +75,5 @@ export function vercel<T extends HarnessSandboxSession>(options: FleetOptions<T>
 export function daytona<T extends HarnessSandboxSession>(options: FleetOptions<T>): FleetProvider<T> {
   return provider("daytona", options);
 }
+
+export { createHandProvider, HandProviderError, type HandProvider, type HandSize, type ProvidedHand } from "./hands.js";
