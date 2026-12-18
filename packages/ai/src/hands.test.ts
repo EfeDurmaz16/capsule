@@ -37,8 +37,10 @@ test("ambiguous creates retain capacity until stop confirms cleanup by ID", asyn
     reconcile
   });
   const hands = createHandProvider({ provider, size: "default", nanoUsdPerHour: 0 });
-  await expect(hands.start("default")).rejects.toMatchObject({ code: "uncertain", message: "Hand provider: uncertain" });
+  const attempt = hands.start("default");
+  await expect(attempt).rejects.toMatchObject({ code: "uncertain", message: "Hand provider: uncertain" });
   const [lost] = await hands.list();
+  await expect(attempt).rejects.toMatchObject({ handId: lost.id });
   expect(lost.state).toBe("lost");
   expect(() => hands.session(lost.id)).toThrow(HandProviderError);
   await expect(hands.stop(lost.id)).rejects.toMatchObject({ code: "uncertain" });

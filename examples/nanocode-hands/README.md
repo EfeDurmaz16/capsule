@@ -32,6 +32,6 @@ try {
 
 Dedicate a fresh local, Vercel or Daytona fleet to this owner. Supply the real machine configuration and hourly rate yourself. The rate describes a Hand and does not enforce a budget. The example is local only.
 
-One adapter owns one size in a single process. List reports settled leases, not a cloud health probe. If creation is ambiguous, list the lost Hand and call stop with its ID. Supply the fleet's reconcile callback to confirm deletion before capacity returns. Retry failed cleanup. Finish work before releasing the lease. Stopping blocks new session lookups but cannot revoke a raw handle already held by a caller.
+One adapter owns one size in a single process. List reports settled leases, not a cloud health probe. If creation is ambiguous, call stop with the exact handId on the rejected start error. Never infer ownership from list order. Supply the fleet's reconcile callback to confirm deletion before capacity returns. Retry failed cleanup. Finish work before releasing the lease. Stopping blocks new session lookups but cannot revoke a raw handle already held by a caller.
 
 This bridge implements lifecycle only. Tool execution, file transport, tenant policy and recovery after a host crash require a separate host. Never expose this example as a network service.

@@ -14,7 +14,8 @@ export interface ProvidedHand {
 export class HandProviderError extends Error {
   constructor(
     readonly code: "unknown" | "uncertain" | "unavailable" | "exhausted",
-    readonly limit?: number
+    readonly limit?: number,
+    readonly handId?: string
   ) {
     super(`Hand provider: ${code}`);
   }
@@ -73,7 +74,7 @@ export function createHandProvider<T extends HarnessSandboxSession>({
     } catch {
       // A create may have succeeded even if its response was lost.
       entry.state = "lost";
-      throw new HandProviderError("uncertain");
+      throw new HandProviderError("uncertain", undefined, id);
     }
   }
 
